@@ -55,6 +55,7 @@ export const LOW_BALANCE_MESSAGE = 'Low balance — recharge to use AI agents to
 
 /** What the admins see on a rest day. Same ownership argument as LOW_BALANCE_MESSAGE. */
 export const HOLIDAY_MESSAGE = 'Weekly holiday — no tasks planned today.';
+export const AUTO_PLAN_OFF_MESSAGE = 'Your manager is preparing today’s plan.';
 
 /**
  * Sunday is the team's weekly holiday: no work queue is planned for it, and the day is never billed.
@@ -263,6 +264,25 @@ export async function runPlanForOrg(db, orgId, cfg, trigger, { ignoreRestDay = f
       return summary;
     }
     const workState = await wsResp.json();
+    // 1a) Auto plan switched OFF on the platform (superadmin, 2026-11-03): its managers place every
+    // card by hand, so the day is withheld — nothing produced, nothing billed — with a notice the plan
+    // page renders as "your manager is preparing today's plan". Checked before the shape test because
+    // an OFF answer deliberately carries no admins/candidates (the platform skips the gather).
+    if (workState?.success && workState.autoPlanEnabled === false) {
+      summary.status = 'blocked';
+      summary.reason = 'auto-plan-off';
+      summary.message = AUTO_PLAN_OFF_MESSAGE;
+      return await withholdDay({
+        db,
+        orgId,
+        planner,
+        secret,
+        dateKey,
+        trigger,
+        summary,
+        blocked: { reason: 'auto_plan_off', message: AUTO_PLAN_OFF_MESSAGE },
+      });
+    }
     if (!workState?.success || !Array.isArray(workState.admins)) {
       summary.status = 'error';
       summary.reason = 'work-state-malformed';
