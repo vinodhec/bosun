@@ -24,6 +24,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { signPayload } from '../utils/sourcing.js';
 import { EOD_SUMMARY_PRICE_PAISE, accrueComposeCharge, isServicePaused } from '../shared/billing.js';
 import { istDateKey, isRestDay } from './planDailyTasks.js';
+import { walletHalts, logWalletSkip } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 const METER_LOG = 'usage_meter_log';
@@ -177,6 +178,7 @@ export const eodSummary = onSchedule(
     for (const orgDoc of snap.docs) {
       const cfg = orgDoc.data().sourcing || {};
       if (!cfg.eodSummary?.enabled) continue;
+      if (walletHalts(orgDoc.data(), 'eod_summary')) { logWalletSkip('eodSummary', orgDoc.id, orgDoc.data()); continue; }
       const summary = await runEodForOrg(db, orgDoc.id, cfg);
       console.log('eodSummary:done', orgDoc.id, JSON.stringify(summary));
     }

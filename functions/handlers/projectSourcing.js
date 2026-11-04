@@ -16,6 +16,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { signPayload } from '../utils/sourcing.js';
 import { priceForProjectBatch, SOURCED_PROJECT_UNIT_INR } from '../utils/billing.js';
 import { fetchReraMapRows, fetchReraDetails, reraCoordToDecimal, cityForPoint, reraDocId, sleep, RERA_BASE } from '../utils/reraTn.js';
+import { walletHalts, logWalletSkip } from '../utils/walletGate.js';
 
 const RELAY_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_PER_RUN = 150;
@@ -166,6 +167,7 @@ export const runProjectSourcingJobs = onSchedule(
     const orgs = await db.collection('organisations').where('sourcing.projectRegistry.enabled', '==', true).get();
     for (const o of orgs.docs) {
       try {
+        if (walletHalts(o.data(), 'sourcing')) { logWalletSkip('runProjectSourcingJobs', o.id, o.data()); continue; }
         await sourceProjectsForOrg(db, o.id, o.data().sourcing || {}, { trigger: 'cron' });
       } catch (e) {
         console.error('projectSourcing:org:err', o.id, e?.message || e);

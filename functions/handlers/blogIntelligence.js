@@ -30,6 +30,7 @@ import crypto from 'node:crypto';
 import { signPayload } from '../utils/sourcing.js';
 import { generateJson, GEMINI_FLASH, geminiConfigured } from '../utils/gemini.js';
 import { BLOG_CLASSIFY_PRICE_PAISE, accrueComposeCharge, isServicePaused } from '../shared/billing.js';
+import { walletHalts, logWalletSkip } from '../utils/walletGate.js';
 
 const METER_LOG = 'usage_meter_log';
 
@@ -360,6 +361,7 @@ export const blogIntelligence = onSchedule(
     for (const orgDoc of snap.docs) {
       const cfg = orgDoc.data().sourcing || {};
       if (!cfg.intelligence?.enabled) continue;
+      if (walletHalts(orgDoc.data(), 'blog_classify')) { logWalletSkip('blogIntelligence', orgDoc.id, orgDoc.data()); continue; }
       const summary = await runBlogIntelligenceForOrg(db, orgDoc.id, cfg);
       console.log('blogIntelligence:done', orgDoc.id, JSON.stringify(summary));
     }
@@ -388,6 +390,11 @@ export const blogClassifyNow = onRequest(
       const orgDoc = await db.collection('organisations').doc(orgId).get();
       if (!orgDoc.exists) {
         res.status(404).json({ error: 'org not found' });
+        return;
+      }
+      if (walletHalts(orgDoc.data(), 'blog_classify')) {
+        logWalletSkip('blogClassifyNow', orgId, orgDoc.data());
+        res.status(402).json({ error: 'LOW_BALANCE' });
         return;
       }
       const summary = await runBlogIntelligenceForOrg(db, orgId, orgDoc.data().sourcing || {}, {

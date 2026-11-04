@@ -45,6 +45,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { composeSelfPostMessage, composeBuyerPitch } from '../utils/composeSelfPost.js';
 import { SELFPOST_COMPOSE_PRICE_PAISE, accrueComposeCharge } from '../shared/billing.js';
 import { verifyCustomerSignature, logReject } from '../utils/customerAuth.js';
+import { refuseIfWalletHalted } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 const COMPOSE_LOG = 'selfpost_compose_log';
@@ -105,6 +106,8 @@ export const sourcingCompose = onRequest({ region: REGION, cors: false }, async 
     res.status(401).json({ error: 'bad signature' });
     return;
   }
+
+  if (await refuseIfWalletHalted(db, orgId, res, 'sourcingCompose', 'selfpost_compose')) return;
 
   // Idempotency: one compose per (lead, mode, variant, attempt). A retried timeout must return the
   // first message and must not bill twice — the customer cannot tell a lost response from a lost

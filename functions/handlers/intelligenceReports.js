@@ -19,6 +19,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import crypto from 'node:crypto';
 import { signPayload } from '../utils/sourcing.js';
 import { generateJson, GEMINI_FLASH } from '../utils/gemini.js';
+import { walletHalts, logWalletSkip } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -288,6 +289,7 @@ async function runForEnabledOrgs(fn) {
   for (const orgDoc of snap.docs) {
     const cfg = orgDoc.data().sourcing || {};
     if (!cfg.intelligence?.enabled) continue;
+    if (walletHalts(orgDoc.data())) { logWalletSkip('intelligenceReports', orgDoc.id, orgDoc.data()); continue; }
     const summary = await fn(db, orgDoc.id, cfg);
     console.log('intelligenceReports:done', orgDoc.id, JSON.stringify(summary));
   }

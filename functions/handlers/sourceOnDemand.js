@@ -40,6 +40,7 @@ import { probeBuyersForPlace } from '../utils/buyerProbe.js';
 import { sourceManualPosts } from '../utils/manualPosts.js';
 import { verifyCustomerSignature, logReject } from '../utils/customerAuth.js';
 import { APIFY_TOKEN, ANTHROPIC_API_KEY } from '../utils/secrets.js';
+import { walletHalts, logWalletSkip } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 
@@ -102,6 +103,11 @@ export const sourceOnDemand = onRequest(
     const orgSnap = await orgRef.get();
     if (!orgSnap.exists) {
       res.status(404).json({ error: 'organisation not found' });
+      return;
+    }
+    if (walletHalts(orgSnap.data(), 'sourcing')) {
+      logWalletSkip('sourceOnDemand', orgId, orgSnap.data());
+      res.status(402).json({ error: 'LOW_BALANCE' });
       return;
     }
     const cfg = orgSnap.data().sourcing || {};

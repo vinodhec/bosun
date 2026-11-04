@@ -22,6 +22,7 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { getFirestore } from 'firebase-admin/firestore';
 import { verifyCustomerSignature, logReject } from '../utils/customerAuth.js';
 import { generateJson, GEMINI_FLASH } from '../utils/gemini.js';
+import { refuseIfWalletHalted } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 
@@ -63,6 +64,8 @@ export const waCompose = onRequest({ region: REGION, cors: false }, async (req, 
     res.status(401).json({ error: 'bad signature' });
     return;
   }
+
+  if (await refuseIfWalletHalted(db, orgId, res, 'waCompose', 'wa_message_delivered')) return;
 
   const prompt =
     `You are a real-estate marketplace's WhatsApp assistant talking to a property owner in India.\n` +

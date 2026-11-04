@@ -33,6 +33,7 @@ import { tuneRules, buildDevTaskProposals, buildStaffingProposals, rollupActions
 import { clusterErrors, buildErrorDevTaskProposals } from '../utils/errorIntel.js';
 import { createIssue } from '../utils/githubIssues.js';
 import { pricePopupBatch, accrueComposeCharge, isServicePaused, CONVERSION_POPUP_TOPUP_PAISE } from '../shared/billing.js';
+import { walletHalts, logWalletSkip } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
@@ -743,6 +744,7 @@ export const sessionIntelligence = onSchedule(
     for (const orgDoc of snap.docs) {
       const cfg = orgDoc.data().sourcing || {};
       if (!cfg.intelligence?.enabled) continue;
+      if (walletHalts(orgDoc.data())) { logWalletSkip('sessionIntelligence', orgDoc.id, orgDoc.data()); continue; }
       const summary = await runIntelligenceForOrg(db, orgDoc.id, cfg);
       console.log('sessionIntelligence:done', orgDoc.id, JSON.stringify(summary));
     }

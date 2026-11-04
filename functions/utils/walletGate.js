@@ -25,3 +25,36 @@ export async function assertOrgCanStartWork(db, orgId) {
   assertCanStartWork(org);
   return org;
 }
+
+// ── The same gate for everything ELSE Bosun runs for an org (founder 2026-11-04: "nothing should be
+// working if the balance is less than ₹0") ─────────────────────────────────────────────────────────
+// Scheduled lanes (sourcing, buyer groups, project register, EOD summary, conversion popups, blog
+// classify, weekly/monthly reports, SEO report, buyer-check batches) and the HMAC endpoints that START
+// work (compose, on-demand sourcing, lead brief, …) skip an org whose wallet is below ₹0. Waived like
+// the agent gate: 'agent_work' or the lane's own service in `billingPaused` keeps that lane running.
+// NOT gated: settling usage already delivered (usageMeter, pollSessions finalise) — money we earned.
+export function walletHalts(org, ...services) {
+  if (!org) return false;
+  if (isServicePaused(org, AGENT_WORK_SERVICE)) return false;
+  if (services.some((s) => s && isServicePaused(org, s))) return false;
+  return blocksNewWork(org.balance);
+}
+
+/** Log line for a skipped org (one shape across every lane, so `walletGate:skip` greps them all). */
+export function logWalletSkip(lane, orgId, org) {
+  console.log('walletGate:skip', lane, orgId, JSON.stringify({ balance: org?.balance ?? null }));
+}
+
+/**
+ * For the HMAC endpoints a customer platform calls to START work: answer 402 `LOW_BALANCE` (the same
+ * body the assistant and reel endpoints already use) and return true when the org's wallet is below ₹0.
+ * Call it AFTER the signature check, so an unauthenticated caller learns nothing about the balance.
+ */
+export async function refuseIfWalletHalted(db, orgId, res, lane, ...services) {
+  const snap = await db.collection('organisations').doc(orgId).get();
+  const org = snap.exists ? snap.data() : null;
+  if (!walletHalts(org, ...services)) return false;
+  logWalletSkip(lane, orgId, org);
+  res.status(402).json({ error: 'LOW_BALANCE' });
+  return true;
+}

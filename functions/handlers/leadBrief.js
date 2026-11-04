@@ -22,6 +22,7 @@ import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import crypto from 'node:crypto';
 import { generateJson, GEMINI_FLASH, geminiConfigured } from '../utils/gemini.js';
 import { LEAD_BRIEF_PRICE_PAISE, accrueComposeCharge, isServicePaused } from '../shared/billing.js';
+import { refuseIfWalletHalted } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 const METER_LOG = 'usage_meter_log';
@@ -110,6 +111,7 @@ export const leadBriefNow = onRequest(
         res.status(401).json({ error: 'invalid_signature' });
         return;
       }
+      if (await refuseIfWalletHalted(db, orgId, res, 'leadBriefNow', 'lead_brief')) return;
 
       // Generate the brief.
       const out = await generateJson({

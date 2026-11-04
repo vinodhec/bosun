@@ -6,6 +6,7 @@ import { buildSourcingQueries } from '../utils/queryGen.js';
 import { priceForSourcedBatch } from '../utils/billing.js';
 import { startRun, NULL_LEG } from '../utils/sourcingRun.js';
 import { APIFY_TOKEN, ANTHROPIC_API_KEY } from '../utils/secrets.js';
+import { walletHalts, logWalletSkip } from '../utils/walletGate.js';
 
 // How many demand-ranked targets the DAILY cron sources per org when a matrixUrl is configured
 // (each further bounded by the org's maxPerRun). Conservative by default so a day's spend stays
@@ -118,6 +119,8 @@ export const runSourcingJobs = onSchedule(
     for (const orgDoc of snap.docs) {
       try {
         const cfg = orgDoc.data().sourcing || {};
+        // Wallet below ₹0 → no sourcing at all (utils/walletGate.js).
+        if (walletHalts(orgDoc.data(), 'sourcing')) { logWalletSkip('runSourcingJobs', orgDoc.id, orgDoc.data()); continue; }
         // Per-org THROTTLE: `sourcing.cronEveryHours = N` runs this org only on IST hours divisible by
         // N (1 = every tick, the default). It exists so an org that is running out of Apify budget
         // can be slowed to every 2-3 hours with one field write — and restored the same way on the
@@ -225,6 +228,7 @@ export const runBuyerSourcingJobs = onSchedule(
       try {
         const cfg = orgDoc.data().sourcing || {};
         if (!cfg.enabled) continue;
+        if (walletHalts(orgDoc.data(), 'sourcing')) { logWalletSkip('runBuyerSourcingJobs', orgDoc.id, orgDoc.data()); continue; }
         // No matrixUrl is fine now — the GROUP lane needs only sourcing.buyerGroups; only the
         // demand-ranked SERP lane below needs the platform matrix.
         // The GROUP lane rides this schedule but runs only TWICE a day (the 08:15 and 20:15 IST

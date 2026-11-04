@@ -33,6 +33,7 @@ import { verifyCustomerSignature, logReject } from '../utils/customerAuth.js';
 import { generateJson, GEMINI_FLASH } from '../utils/gemini.js';
 import { METER_LOG } from '../utils/meter.js';
 import { DM_COMPOSE_PRICE_PAISE, accrueComposeCharge, isServicePaused } from '../shared/billing.js';
+import { refuseIfWalletHalted } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 
@@ -106,6 +107,8 @@ export const dmCompose = onRequest({ region: REGION, cors: false }, async (req, 
     res.status(401).json({ error: 'bad signature' });
     return;
   }
+
+  if (await refuseIfWalletHalted(db, orgId, res, 'dmCompose', 'dm_compose')) return;
 
   const place = [locality, city].filter(Boolean).join(', ');
   const what = [listingType, propertyType].filter(Boolean).join(' ');

@@ -55,6 +55,7 @@ import {
   scoreActionItem,
   buildActionCandidates,
 } from '../utils/seoMetrics.js';
+import { walletHalts, logWalletSkip, refuseIfWalletHalted } from '../utils/walletGate.js';
 
 const REGION = 'asia-south1';
 const METER_LOG = 'usage_meter_log';
@@ -685,6 +686,7 @@ export const weeklySeoReport = onSchedule(
     for (const orgDoc of snap.docs) {
       const cfg = orgDoc.data().sourcing || {};
       if (!cfg.seo?.enabled) continue;
+      if (walletHalts(orgDoc.data(), 'seo_weekly_report')) { logWalletSkip('weeklySeoReport', orgDoc.id, orgDoc.data()); continue; }
       const summary = await runSeoReportForOrg(db, orgDoc.id, cfg, 'cron');
       console.log('weeklySeoReport:done', orgDoc.id, JSON.stringify(summary));
     }
@@ -732,6 +734,7 @@ export const seoReportNow = onRequest(
       return;
     }
 
+    if (await refuseIfWalletHalted(db, orgId, res, 'seoReportNow', 'seo_weekly_report')) return;
     const cfg = (await db.collection('organisations').doc(orgId).get()).data()?.sourcing || {};
     if (!cfg.seo?.enabled) {
       res.status(409).json({ error: 'seo reports disabled for this org' });
