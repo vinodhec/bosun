@@ -247,6 +247,14 @@ owner already approved (blocking mid-feature would strand a half-built feature; 
 The waiver is the operator's: an org with `agent_work` in `billingPaused` keeps working at a
 negative balance (testing / goodwill), exactly as `daily_plan` does for the nightly planner.
 
+**Every other lane too (founder 2026-11-04: "nothing should be working if the balance is below ₹0").**
+`walletHalts(org, ...services)` / `refuseIfWalletHalted` in the same file stop the sourcing crons
+(supply, buyer, project), `sourceOnDemand`, EOD summary, session + blog intelligence, the weekly /
+monthly reports, the SEO report, and the compose / lead-brief endpoints (402 `LOW_BALANCE`). Waived by
+`agent_work` or the lane's own `billingPaused` entry. Settling usage already delivered (`usageMeter`,
+popups, `pollSessions`) is never gated. The ops guard (mv-guard, in agent-hub) reads the same balance
+and stops its runs.
+
 ## The feature pipeline ("Plan a feature")
 
 A bigger ask, broken into a sequence of fix-sized steps that build one at a time. Planning is
