@@ -1126,6 +1126,10 @@ export async function runForOrg(
   leg.count('relayAttempted', candidates.length);
   await mapLimit(candidates, RELAY_CONCURRENCY, async ({ key, listing, ownerKey, author }) => {
     const { ok, billable, autoRejected } = await relayListing({ webhookUrl, secret, orgId, listing });
+    // A buyer post with no phone number is relayed (the platform hunts the number) but NOT billed:
+    // until it has a number it cannot be called or sent to an owner. Owner decision 2026-11-14
+    // (62% of buyer relays arrived phoneless and were billed at the full buyer unit).
+    const phonelessBuyer = listing.leadType === 'buyer' && String(listing.phone || listing.extracted?.phone || '').replace(/\D/g, '').length < 10;
     if (ok) {
       await seenCol.doc(key).set({
         // The poster of a BUYER post stays off the webhook (a scraped display name is not ours to
@@ -1137,7 +1141,7 @@ export async function runForOrg(
         postedAt: listing.postedAt || null, // FB post date (for recency audits)
         leadType: listing.leadType || null, // 'buyer' / 'off-target' salvage lanes; null = supply
         relayedAt: FieldValue.serverTimestamp(),
-        ...(billable ? {} : { billed: false }), // receiver auto-rejected on arrival — audit marker
+        ...(billable && !phonelessBuyer ? {} : { billed: false }), // auto-rejected on arrival, or a phoneless buyer — audit marker
       });
       // Record the owner+property fingerprint so a future run's repost (a NEW URL for the SAME
       // property) is caught by the cross-run owner dedup (3f). Only a RELAYED lead writes this — a
@@ -1159,6 +1163,13 @@ export async function runForOrg(
         unbilled += 1;
         leg.bump('relayedUnbilled');
         leg.lead({ key, listing, stage: 'dropped', dropStage: 'relay', dropReason: 'receiver auto-rejected on arrival (not billed)' });
+        return;
+      }
+      if (phonelessBuyer) {
+        // Delivered and kept by the platform, just not charged (see phonelessBuyer above).
+        unbilled += 1;
+        leg.bump('buyerRelayedNoPhoneUnbilled');
+        leg.lead({ key, listing, stage: 'relayed' });
         return;
       }
       if (listing.postedAt) relayedDates.push(listing.postedAt);
