@@ -78,7 +78,7 @@ export const sourceOnDemand = onRequest(
     const propertyType = String(body.propertyType || '').trim();
     const buyerMode = body.mode === 'buyer';
     // The manual-lane modes name no place up front (each pasted post carries its own city).
-    const manualLane = body.mode === 'manual' || body.mode === 'groups';
+    const manualLane = body.mode === 'manual' || body.mode === 'groups' || body.mode === 'addGroup';
     if (!orgId || (!manualLane && !locality && !city)) {
       res.status(400).json({ error: 'orgId and a locality or city are required' });
       return;
@@ -125,6 +125,29 @@ export const sourceOnDemand = onRequest(
           : { url: String(g?.url || ''), city: String(g?.city || ''), ...(g?.manualOnly === true ? { manualOnly: true } : {}) }))
         .filter((g) => g.url);
       res.status(200).json({ ok: true, groups });
+      return;
+    }
+    // Staff add a Facebook group to the watched list (platform 'Add group', 2026-11-14). Stored
+    // manualOnly: the team reads it and pastes posts; no scheduled scrape, no Apify credit.
+    if (body.mode === 'addGroup') {
+      const m = String(body.url || '').trim().match(/^https?:\/\/(?:www\.|m\.|web\.)?facebook\.com\/groups\/([A-Za-z0-9._-]+)/i);
+      if (!m) {
+        res.status(400).json({ error: 'bad-group-url' });
+        return;
+      }
+      const url = `https://www.facebook.com/groups/${m[1]}/`;
+      const groupCity = String(body.city || '').trim().slice(0, 60);
+      const addedBy = String(body.addedBy || '').trim().slice(0, 80);
+      const result = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(orgRef);
+        const groups = Array.isArray(snap.data()?.sourcing?.buyerGroups) ? snap.data().sourcing.buyerGroups.slice() : [];
+        const key = (u) => String(typeof u === 'string' ? u : u?.url || '').toLowerCase().replace(/^https?:\/\/(www\.|m\.|web\.)?/, '').replace(/\/+$/, '');
+        if (groups.some((g) => key(g) === key(url))) return { added: false };
+        groups.push({ url, city: groupCity, manualOnly: true, addedBy, addedAtMs: Date.now() });
+        tx.update(orgRef, { 'sourcing.buyerGroups': groups });
+        return { added: true };
+      });
+      res.status(200).json({ ok: true, url, city: groupCity, ...result });
       return;
     }
     if (body.mode === 'manual') {
