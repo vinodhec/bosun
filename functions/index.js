@@ -187,6 +187,7 @@ export { blogIntelligence, blogClassifyNow } from './handlers/blogIntelligence.j
 // brief (summary, action items, how to capture). HMAC-authed, billed 3× cost per generation,
 // idempotent per lead — the platform calls it ONCE when the lead is created.
 export { leadBriefNow } from './handlers/leadBrief.js';
+export { marketingAgent } from './handlers/marketingAgent.js';
 
 // Composed reports: weekly intelligence (Mon 03:30 IST) + monthly proof-of-value (1st 04:00 IST) —
 // deterministic aggregates from our ledgers, Flash prose, delivered to the platform's report ingest.

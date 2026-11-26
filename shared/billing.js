@@ -1112,3 +1112,46 @@ export function voiceAiCostPaise(usage) {
 export function voiceAiCallPricePaise(usage, training) {
   return Math.ceil(voiceAiCostPaise(usage) * (training ? VOICE_AI_TRAINING_MULTIPLIER : VOICE_AI_LIVE_MULTIPLIER));
 }
+
+/**
+ * ── Marketing agent (marketing_agent) ──────────────────────────────────────────────────────────
+ * The digital-marketing agent a customer's staff talk to (MaadiVeedu: Vignesh, 2026-11-26). It
+ * drafts only — it never posts, sends or spends. Priced COST-PLUS per AI call, operator rule
+ * 2026-11-26:
+ *   - Fable (and any other model on BOSUN's key): Bosun pays the provider → charge actual cost × 2.
+ *     "Actual cost" is the API cost inflated by the GST Anthropic bills us, same as every other
+ *     cost-plus line here.
+ *   - The customer's OWN Gemini / ChatGPT key (BYOK): the customer pays the provider directly →
+ *     Bosun charges 1 × the same amount again ("if ChatGPT charges 100, Bosun charges another 100").
+ * Capped per calendar month (IST) on what Bosun CHARGES, not on raw cost: at 80% the agent drops to
+ * the weekly plan + the code-built task list (no chat, no drafts); at 100% every AI call stops until
+ * the month rolls over. Numbers computed in code keep arriving either way — they cost nothing here.
+ * The customer UI shows the cap and a percentage only — never the multipliers.
+ */
+export const MARKETING_BOSUN_KEY_MULTIPLIER = 2;
+export const MARKETING_BYOK_MULTIPLIER = 1;
+export const MARKETING_MONTHLY_CAP_PAISE = 300000; // ₹3,000 a month, all-in
+export const MARKETING_DEGRADE_AT = 0.8;
+
+/** Charge (paise, rounded UP) for one marketing AI event. `bosunKeyCostUsd` = spend on Bosun's keys, `byokCostUsd` = spend on the customer's own keys. */
+export function marketingChargePaise({ bosunKeyCostUsd = 0, byokCostUsd = 0 } = {}, { rate = DEFAULT_USD_TO_INR } = {}) {
+  const bosun = Math.max(0, Number(bosunKeyCostUsd) || 0) * (1 + ANTHROPIC_GST_RATE) * MARKETING_BOSUN_KEY_MULTIPLIER;
+  const byok = Math.max(0, Number(byokCostUsd) || 0) * MARKETING_BYOK_MULTIPLIER;
+  return Math.ceil(usdToInr(bosun + byok, rate) * 100);
+}
+
+/** Where the month stands against the cap: 'ok' → everything runs, 'degraded' (≥80%) → weekly plan only, 'stopped' (≥100%) → no AI calls. */
+export function marketingCapState(billedPaise, capPaise = MARKETING_MONTHLY_CAP_PAISE) {
+  const cap = Math.max(1, Number(capPaise) || MARKETING_MONTHLY_CAP_PAISE);
+  const used = Math.max(0, Number(billedPaise) || 0);
+  const fraction = used / cap;
+  const state = fraction >= 1 ? 'stopped' : fraction >= MARKETING_DEGRADE_AT ? 'degraded' : 'ok';
+  return { state, fraction, percent: Math.min(100, Math.floor(fraction * 100)) };
+}
+
+/** Which marketing actions may spend AI money in each cap state. */
+export function marketingActionAllowed(state, action) {
+  if (state === 'stopped') return false;
+  if (state === 'degraded') return action === 'weekly_plan';
+  return true;
+}
