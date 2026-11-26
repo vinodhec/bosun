@@ -26,7 +26,7 @@ console.log('Pure checks');
 {
   const r = 90;
   const one = marketingChargePaise({ bosunKeyCostUsd: 1 }, { rate: r });
-  ok('our key: cost with GST, times 2', one === Math.ceil(1 * (1 + ANTHROPIC_GST_RATE) * 2 * r * 100), rupees(one));
+  ok('our key: twice the cost plus GST once', one === Math.ceil(1 * (2 + ANTHROPIC_GST_RATE) * r * 100), rupees(one));
   const byok = marketingChargePaise({ byokCostUsd: 1 }, { rate: r });
   ok('their key: 1x of what their provider charged', byok === Math.ceil(r * 100), rupees(byok));
   ok('both add up', marketingChargePaise({ bosunKeyCostUsd: 1, byokCostUsd: 1 }, { rate: r }) >= one + byok - 1);
