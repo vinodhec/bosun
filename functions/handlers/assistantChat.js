@@ -38,7 +38,7 @@ import { onRequest } from 'firebase-functions/v2/https';
 import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import { verifyCustomerSignature, logReject } from '../utils/customerAuth.js';
 import { settleMetered } from '../utils/meter.js';
-import { blocksNewWork, isServicePaused } from '../shared/billing.js';
+import { blocksNewWork } from '../shared/billing.js';
 import {
   MAX_TOOL_HOPS,
   toolsFor,
@@ -202,8 +202,7 @@ export const assistantChat = onRequest(
         res.status(403).json({ error: 'ASSISTANT_DISABLED' });
         return;
       }
-      const waived = isServicePaused(org, 'assistant_message') || isServicePaused(org, 'agent_work');
-      if (!waived && blocksNewWork(org.balance)) {
+      if (blocksNewWork(org.balance)) { // below the stop line: no waiver (2026-11-28)
         logReject('assistantChat', { orgId, status: 402, reason: 'negative-balance', extra: { balance: org.balance ?? null } });
         res.status(402).json({ error: 'LOW_BALANCE' });
         return;

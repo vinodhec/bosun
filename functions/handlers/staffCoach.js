@@ -81,7 +81,7 @@ export const staffCoach = onRequest({ region: REGION, timeoutSeconds: 60, memory
     return;
   }
   const org = orgSnap.exists ? orgSnap.data() : {};
-  if (blocksNewWork(org)) {
+  if (blocksNewWork(org.balance)) {
     logReject('staffCoach', { orgId, status: 402, reason: 'negative-balance', extra: { balance: org.balance ?? null } });
     res.status(402).json({ error: 'balance' });
     return;

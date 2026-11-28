@@ -1,5 +1,5 @@
 import { HttpsError } from 'firebase-functions/v2/https';
-import { blocksNewWork, isServicePaused } from './billing.js';
+import { blocksNewWork } from './billing.js';
 
 // The wallet gate on NEW agent work. An org in the red cannot START anything that spends COGS —
 // chat & build, a fix, a feature plan or build step, a design, a comparison. See the rationale on
@@ -12,7 +12,6 @@ export const AGENT_WORK_SERVICE = 'agent_work';
 // Throw if this org can't start new work. Callers that already hold the org doc use this one.
 export function assertCanStartWork(org) {
   if (!org) throw new HttpsError('failed-precondition', 'NO_ORG');
-  if (isServicePaused(org, AGENT_WORK_SERVICE)) return;
   if (blocksNewWork(org.balance)) throw new HttpsError('failed-precondition', 'LOW_BALANCE');
 }
 
@@ -33,10 +32,11 @@ export async function assertOrgCanStartWork(db, orgId) {
 // work (compose, on-demand sourcing, lead brief, …) skip an org whose wallet is below ₹0. Waived like
 // the agent gate: 'agent_work' or the lane's own service in `billingPaused` keeps that lane running.
 // NOT gated: settling usage already delivered (usageMeter, pollSessions finalise) — money we earned.
+// 2026-11-28: no waivers any more (founder: "stop all the services … nothing works"). `services` is kept
+// in the signature for the log/callers, but a billingPaused entry no longer keeps a lane running.
+// eslint-disable-next-line no-unused-vars
 export function walletHalts(org, ...services) {
   if (!org) return false;
-  if (isServicePaused(org, AGENT_WORK_SERVICE)) return false;
-  if (services.some((s) => s && isServicePaused(org, s))) return false;
   return blocksNewWork(org.balance);
 }
 

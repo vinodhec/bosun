@@ -225,6 +225,16 @@ makes the price independent of how long the owner took to reply.
 
 ## The wallet gate (no new agent work on a negative balance)
 
+**2026-11-28 — STOP LINE ₹700, NO WAIVERS (founder: "dont allow bosun negative balance, stop all the
+services as soon it went below 0. nothing works"; he chose "stop earlier" over writing off a shortfall).**
+`blocksNewWork` is now `balance < WALLET_STOP_BELOW_INR` (₹700, shared/billing.js) — bigger than the biggest
+single post-billed charge (mv-guard's ~₹600 day charge at midnight IST), so the wallet never crosses ₹0.
+`billingPaused` makes a service FREE; it no longer keeps anything running below the line (walletHalts,
+assertCanStartWork, assistant, reels, buyer checks, daily plan, mv-guard all dropped the waiver). The
+platform's popups also stop (its /api/engagement/rules asks walletStatus). Why: on 2026-11-27 hourly
+sourcing runs gated at ₹0 overshot to −₹27, then the guard billed its ₹598 day → −₹626. Text below that
+says "below ₹0" / "waived by billingPaused" is superseded by this paragraph.
+
 An org whose `balance` has gone NEGATIVE cannot START anything that spends COGS. `utils/walletGate.js`
 is the one place this lives (`assertCanStartWork(org)` / `assertOrgCanStartWork(db, orgId)`), over the
 shared predicate `blocksNewWork(balance)` (`balance < 0`) and the single customer sentence

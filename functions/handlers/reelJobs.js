@@ -37,7 +37,7 @@ import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore';
 import fs from 'node:fs/promises';
 import { verifyCustomerSignature, logReject } from '../utils/customerAuth.js';
 import { settleMetered } from '../utils/meter.js';
-import { blocksNewWork, isServicePaused } from '../shared/billing.js';
+import { blocksNewWork } from '../shared/billing.js';
 import { buildReel, uploadReel, makeScratchDir, MAX_PHOTOS } from '../utils/reel.js';
 
 const REGION = 'asia-south1';
@@ -197,9 +197,7 @@ export const reelJobs = onRequest(
         res.status(403).json({ error: 'SIGN_IN_REQUIRED' });
         return;
       }
-      const service = style === 'animated' ? 'reel_animated' : 'reel_photo';
-      const waived = isServicePaused(org, 'reel_photo') || isServicePaused(org, service) || isServicePaused(org, 'agent_work');
-      if (!waived && blocksNewWork(org.balance)) {
+      if (blocksNewWork(org.balance)) { // below the stop line: no waiver (2026-11-28)
         logReject('reelJobs', { orgId, status: 402, reason: 'negative-balance', extra: { balance: org.balance ?? null } });
         res.status(402).json({ error: 'LOW_BALANCE' });
         return;

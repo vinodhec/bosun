@@ -451,13 +451,21 @@ export function canAfford(balanceInr) {
  * What it does NOT block: reading, approving, deploying, or paying for work ALREADY done — the
  * balance must never stand between us and a charge we have earned.
  */
+// The STOP LINE (founder 2026-11-28: "dont allow bosun negative balance, stop all the services as soon
+// it went below 0. nothing works"). Work is billed AFTER it runs, so a gate at ₹0 lets the last run
+// (and the guard's ₹~600 day charge, billed at midnight IST) push the wallet negative — that is how
+// MaadiVeedu reached −₹626 on 2026-11-27. Everything therefore stops while the balance is below this
+// line, which is larger than the biggest single charge, so the wallet never crosses ₹0. No waivers:
+// billingPaused makes a service FREE, it never lets it run below the line.
+export const WALLET_STOP_BELOW_INR = 700;
+
 export function blocksNewWork(balanceInr) {
-  return (Number(balanceInr) || 0) < 0;
+  return (Number(balanceInr) || 0) < WALLET_STOP_BELOW_INR;
 }
 
 /** The one customer-facing sentence for that gate (plain words — no billing jargon). */
 export const NEGATIVE_BALANCE_MESSAGE =
-  'Your balance is in the red — top up to start something new.';
+  `Your balance is below ₹${WALLET_STOP_BELOW_INR} — top up to start something new.`;
 
 /** Low-balance threshold (INR) for the dashboard warning banner. */
 export const LOW_BALANCE_INR = 500;

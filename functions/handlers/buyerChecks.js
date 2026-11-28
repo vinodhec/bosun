@@ -42,7 +42,7 @@ import { settleMetered } from '../utils/meter.js';
 import { requireAdmin } from '../utils/admin.js';
 import { signPayload, callSerpActor, listingKey } from '../utils/sourcing.js';
 import { APIFY_TOKEN, ANTHROPIC_API_KEY } from '../utils/secrets.js';
-import { isServicePaused, blocksNewWork } from '../shared/billing.js';
+import { blocksNewWork } from '../shared/billing.js';
 import {
   VERDICTS, DUE_REASONS, DEFAULTS, buyerKeyFor, recordId, newRecord, cleanSnapshot, behaviourTrips,
   quietBuyerOnBehaviour, labelFor, gatherEvidence, judge, serviceFor, event, verdictText, callQuestions, staffCheckReason, normalizePhone,
@@ -443,7 +443,7 @@ export async function runBatchForOrg(db, orgId, { trigger = 'cron', deps = {}, a
     const cfg = cfgOf(org);
     const secret = secrets?.sourcing?.secret || null;
     if (!org || cfg.enabled !== true) { summary.status = 'skipped'; summary.reason = 'disabled'; return summary; }
-    if (!isServicePaused(org, 'buyer_check') && !isServicePaused(org, 'agent_work') && blocksNewWork(org.balance)) {
+    if (blocksNewWork(org.balance)) { // below the stop line: no waiver (2026-11-28)
       summary.status = 'skipped'; summary.reason = 'negative-balance'; return summary;
     }
     summary.redelivered = await retryDeliveries(db, orgId, cfg, secret);

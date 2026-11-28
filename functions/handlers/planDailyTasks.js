@@ -34,7 +34,7 @@ import crypto from 'node:crypto';
 import { signPayload } from '../utils/sourcing.js';
 import { verifyCustomerSignature, logReject } from '../utils/customerAuth.js';
 import { generateJson, GEMINI_FLASH } from '../utils/gemini.js';
-import { DAILY_PLAN_PRICE_PAISE, accrueComposeCharge, isServicePaused } from '../shared/billing.js';
+import { DAILY_PLAN_PRICE_PAISE, accrueComposeCharge, isServicePaused, blocksNewWork } from '../shared/billing.js';
 import { allocateTasks, briefingPrompt, BRIEFING_SCHEMA, CATEGORY_ORDER } from '../utils/planTasks.js';
 
 const REGION = 'asia-south1';
@@ -226,7 +226,7 @@ export async function runPlanForOrg(db, orgId, cfg, trigger, { ignoreRestDay = f
     const walletSnap = await db.collection('organisations').doc(orgId).get();
     const wallet = walletSnap.data() || {};
     const balance = Number(wallet.balance ?? 0);
-    if (balance < 0 && !isServicePaused(wallet, 'daily_plan')) {
+    if (blocksNewWork(balance)) { // stop line, no waiver (2026-11-28)
       summary.status = 'blocked';
       summary.reason = 'low-balance';
       summary.balance = balance;
