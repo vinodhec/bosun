@@ -177,6 +177,37 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Self-onboarding requests — a signed-in prospective client asks to be set up. NOT money data, so
+    // it is the one place a client may CREATE a document directly (cardinal-rule exception, see
+    // docs/plans/self-onboarding.md). The doc id IS the caller's uid, so one request per person.
+    // Create-only: status must be 'pending', the field set is exactly the allow-list below (no
+    // orgId, no balance, no approval fields), strings are size-bounded, and the email must be the
+    // one on the caller's own token. No update, no delete: the operator resolves a request through
+    // the admin callables (Admin SDK). Limits mirror shared/onboarding.js.
+    match /onboardingRequests/{uid} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['userId', 'email', 'businessName', 'contactName', 'phone', 'city', 'lanes', 'notes', 'status', 'createdAt'])
+        && request.resource.data.keys().hasAll(['userId', 'email', 'businessName', 'contactName', 'phone', 'city', 'lanes', 'status', 'createdAt'])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.businessName is string
+        && request.resource.data.businessName.size() >= 2 && request.resource.data.businessName.size() <= 80
+        && request.resource.data.contactName is string
+        && request.resource.data.contactName.size() >= 2 && request.resource.data.contactName.size() <= 80
+        && request.resource.data.phone is string
+        && request.resource.data.phone.size() >= 10 && request.resource.data.phone.size() <= 15
+        && request.resource.data.city is string
+        && request.resource.data.city.size() >= 2 && request.resource.data.city.size() <= 60
+        && (!('notes' in request.resource.data) || (request.resource.data.notes is string && request.resource.data.notes.size() <= 500))
+        && request.resource.data.lanes is list
+        && request.resource.data.lanes.size() >= 1 && request.resource.data.lanes.size() <= 7
+        && request.resource.data.lanes.hasOnly(['fix', 'feature', 'design', 'assistant', 'sourcing', 'reels', 'other']);
+      allow update, delete: if false;
+    }
+
     // Default deny everything else.
     match /{document=**} {
       allow read, write: if false;

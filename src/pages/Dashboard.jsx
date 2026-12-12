@@ -341,7 +341,8 @@ export default function Dashboard() {
 
           {org === null && (
             <div className="alert-warn">
-              Your account isn’t set up yet — the Bosun team will connect your website and add credits.
+              Your account isn’t set up yet — the Bosun team will connect your website and add credits.{' '}
+              <Link to="/onboarding" className="font-semibold underline">Tell us about your business</Link>
             </div>
           )}
 

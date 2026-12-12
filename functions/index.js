@@ -52,6 +52,9 @@ export {
   adminDuesShareLink,
 } from './handlers/admin.js';
 
+// Self-onboarding requests: operator lists pending requests and closes them out (approve/reject).
+export { adminListOnboardingRequests, adminResolveOnboardingRequest } from './handlers/onboarding.js';
+
 // Auto top-up (credit line): an org's balance falling below its threshold credits the configured
 // amount and issues an UNPAID invoice. Config via adminSetAutoTopUp; settled like any other invoice
 // by recording the payment (adminRecordPayment).
