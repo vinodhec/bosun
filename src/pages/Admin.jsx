@@ -7,6 +7,8 @@ import {
   adminDeductCredits,
   adminListTransactions,
   adminSetUserOrg,
+  adminListOnboardingRequests,
+  adminResolveOnboardingRequest,
   adminRemoveUserOrg,
   adminSetOrgApproval,
   adminSetOrgBilling,
@@ -1942,6 +1944,60 @@ function Chats({ orgs }) {
   );
 }
 
+// Self-onboarding requests. Approve = the same two existing calls the operator uses by hand
+// (adminCreateOrg, then adminSetUserOrg), then the request is closed with the new org id. No
+// credits, no Apify, no scraping: the rest of the b10 checklist stays manual.
+function OnboardingRequests({ onChanged }) {
+  const [rows, setRows] = useState([]);
+  const [busyId, setBusyId] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const load = async () => {
+    try { const { data } = await adminListOnboardingRequests({ status: 'pending' }); setRows(data.requests || []); }
+    catch { setError('Could not load requests.'); }
+  };
+  useEffect(() => { load(); }, []);
+  const approve = async (r) => {
+    if (!window.confirm(`Create organisation "${r.businessName}" and give ${r.email} access? No credits are added.`)) return;
+    setBusyId(r.id); setError('');
+    try {
+      const { data } = await adminCreateOrg({ name: r.businessName });
+      await adminSetUserOrg({ email: r.email, orgId: data.orgId });
+      await adminResolveOnboardingRequest({ uid: r.id, decision: 'approve', orgId: data.orgId });
+      await load(); onChanged?.();
+    } catch (e) { setError(e?.message || 'Approve failed. Check Organisations before retrying (an org may already exist).'); }
+    finally { setBusyId(''); }
+  };
+  const reject = async (r) => {
+    setBusyId(r.id); setError('');
+    try { await adminResolveOnboardingRequest({ uid: r.id, decision: 'reject', note }); setNote(''); await load(); }
+    catch (e) { setError(e?.message || 'Reject failed.'); }
+    finally { setBusyId(''); }
+  };
+  return (
+    <section className="space-y-2 rounded-2xl border border-line bg-white p-5">
+      <h2 className="font-semibold text-ink">Onboarding requests ({rows.length} pending)</h2>
+      {error && <p className="text-sm text-bad">{error}</p>}
+      {rows.length === 0 && <p className="text-sm text-ink-soft">Nothing waiting.</p>}
+      <ul className="space-y-2 text-sm">
+        {rows.map((r) => (
+          <li key={r.id} className="rounded-lg border border-line p-3">
+            <div className="font-semibold text-ink">{r.businessName} <span className="font-normal text-ink-soft">— {r.city}</span></div>
+            <div className="text-ink-soft">{r.contactName} · {r.phone} · {r.email}</div>
+            <div className="text-ink-soft">Wants: {r.lanes.join(', ')}</div>
+            {r.notes && <div className="text-ink-soft">“{r.notes}”</div>}
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button className={btn} disabled={busyId === r.id} onClick={() => approve(r)}>Approve</button>
+              <input className="rounded-lg border border-line px-2 py-1 text-sm" placeholder="reject note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+              <button className="rounded-lg border border-line px-3 py-1.5 text-sm" disabled={busyId === r.id} onClick={() => reject(r)}>Reject</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export default function Admin() {
   const [orgs, setOrgs] = useState([]);
   const [metrics, setMetrics] = useState(null);
@@ -2103,6 +2159,8 @@ export default function Admin() {
             )}
           </ul>
         </section>
+
+        <OnboardingRequests onChanged={refresh} />
 
         <section className="space-y-2 rounded-2xl border border-line bg-white p-5">
           <h2 className="font-semibold text-ink">Create organisation</h2>
