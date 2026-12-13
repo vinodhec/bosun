@@ -142,3 +142,8 @@ export const getMyInvoiceShareLink = httpsCallable(functions, 'getMyInvoiceShare
 export const submitOnboardingRequest = httpsCallable(functions, 'submitOnboardingRequest');
 export const adminListOnboardingRequests = httpsCallable(functions, 'adminListOnboardingRequests');
 export const adminResolveOnboardingRequest = httpsCallable(functions, 'adminResolveOnboardingRequest');
+
+// Cashfree payments: pay an invoice, self top-up the wallet, and re-check a payment if the webhook is late.
+export const createInvoicePaymentOrder = httpsCallable(functions, 'createInvoicePaymentOrder');
+export const createWalletTopUpOrder = httpsCallable(functions, 'createWalletTopUpOrder');
+export const checkCashfreePayment = httpsCallable(functions, 'checkCashfreePayment');

@@ -84,5 +84,7 @@ export function paymentSummary(id, p) {
     allocations: Array.isArray(p.allocations) ? p.allocations : [],
     unallocatedInr: p.unallocatedInr || 0,
     by: p.by || null,
+    invoiceNumber: p.invoiceNumber || null,
+    cfPaymentId: p.gateway?.cfPaymentId || null,
   };
 }

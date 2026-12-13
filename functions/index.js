@@ -55,6 +55,9 @@ export {
 // Self-onboarding: client submit callable, operator list/resolve (approve + opening credit), daily retention purge.
 export { submitOnboardingRequest, adminListOnboardingRequests, adminResolveOnboardingRequest, purgeOnboardingRequests } from './handlers/onboarding.js';
 
+// Cashfree payments: pay an invoice / self top-up, status re-check, and the signed webhook.
+export { createInvoicePaymentOrder, createWalletTopUpOrder, checkCashfreePayment, cashfreeWebhook } from './handlers/cashfree.js';
+
 // Auto top-up (credit line): an org's balance falling below its threshold credits the configured
 // amount and issues an UNPAID invoice. Config via adminSetAutoTopUp; settled like any other invoice
 // by recording the payment (adminRecordPayment).

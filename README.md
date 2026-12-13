@@ -27,7 +27,7 @@ Browser (Vite SPA)
   │◀──────────────────────────────────┐                                    │
   │                                   │ completeTask (token-authed):        │
   │                                   │   atomic + idempotent billing       │
-  └─ Razorpay Checkout ──▶ webhook ───▶ credit wallet (idempotent)          │
+  └─ Cashfree Checkout ──▶ webhook ───▶ mark invoice paid / credit self top-up (idempotent)
                                        └─────────────────────────────────────┘
                                                   ▲ result + actual cost
    Managed environment (EC2 / sandbox) ───────────┘
@@ -68,15 +68,24 @@ single flat price (`PLAN_PRICE_INR`, in `shared/billing.js`).
    - Authentication → **Google** + **Email/Password**
    - **Firestore**, **Storage**, **Functions** (Functions needs the **Blaze** plan)
 2. **Frontend env** — `cp .env.example .env.local` and fill the `VITE_*` values from
-   Firebase console → Project settings → Web app, plus your `VITE_RAZORPAY_KEY_ID`.
+   Firebase console → Project settings → Web app, .
 3. **Functions env** — `cp functions/.env.example functions/.env` and fill
-   `ANTHROPIC_API_KEY`, `RAZORPAY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, the runner URL/token.
+   `ANTHROPIC_API_KEY` and the runner URL/token. Payment keys are Firebase secrets (step 8).
 4. **Set the project id** — replace `REPLACE_WITH_YOUR_FIREBASE_PROJECT_ID` in `.firebaserc`.
 5. **Install** — `npm install` (root) and `cd functions && npm install`.
 6. **Run** — `npm run dev` (web) and `cd functions && npm run serve` (emulator).
 7. **Deploy** — `npm run build && firebase deploy` (hosting + functions + rules).
-8. **Razorpay webhook** — point it at the deployed `razorpayWebhook` URL, event
-   `payment.captured`, secret = `RAZORPAY_WEBHOOK_SECRET`.
+8. **Cashfree payments** (invoice "Pay now" + wallet self top-up). No keys are in the repo. Order matters:
+   1. Cashfree dashboard → Developers → API Keys. Use the **Sandbox** (test) keys first.
+   2. `firebase functions:secrets:set CASHFREE_APP_ID`, then `CASHFREE_SECRET_KEY`, then
+      `CASHFREE_ENV` with the value `sandbox` (use `production` only with live keys). All three must
+      exist before the payment functions can be deployed.
+   3. Deploy functions + hosting (the webhook is reached through Hosting at `/api/cashfree-webhook`).
+   4. Cashfree dashboard → Developers → Webhooks → add endpoint
+      `https://bosun-76bba.web.app/api/cashfree-webhook` (version `2025-01-01`, event **Payment Success**;
+      Failed/Dropped may be ticked too, they are ignored). Cashfree signs it with your secret key, which
+      the function checks. If the dashboard's Test button gets 200 `ignored`, the URL is reachable.
+   5. Missing keys are never faked: payment buttons show an error and nothing is marked paid.
 
 ## UI language rules (strict)
 
@@ -86,7 +95,7 @@ Use friendly phrasing: "What's broken", "Fix is ready", "What we changed", "Work
 ## Status
 
 - ✅ Foundation, Firebase wiring, shared billing logic, security rules
-- ✅ Cloud Functions: signup credit, createTask, completeTask (billing), Razorpay order + webhook
+- ✅ Cloud Functions: signup credit, createTask, completeTask (billing), Cashfree order + webhook (untested vs sandbox)
 - ⏳ Pages: Landing, Auth, Dashboard, Confirm, Running, Result, History, TopUp
 - ⏳ Components: Navbar, BalanceBadge, TaskCard, LowBalanceWarner
 - ⏳ Managed runner integration (the file-fix mechanic — see note below)

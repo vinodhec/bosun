@@ -177,6 +177,16 @@ through the same transaction (used once on 2026-10-10 for MaadiVeedu's nine Phon
 balance-due figures (no auth, no-store, noindex). The "WhatsApp" button on every invoice row opens
 `wa.me/?text=` with that message. Revoke a link by clearing `shareToken`.
 
+## Cashfree payments (invoice "Pay now" + self top-up)
+
+Gateway is Cashfree (secrets `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_ENV` sandbox|production).
+`utils/cashfree.js` is the only HTTP client and FAILS CLOSED without keys (never add a dev/stub mode).
+`utils/cashfreeSettle.js#settleCashfreePayment` is the one idempotent transaction behind the webhook
+and `checkCashfreePayment`; it writes `payments/cf_<orderId>` and the invoice `gateway` block. An
+approval/auto-top-up invoice is only marked paid (wallet already credited); a `topup` order credits +
+issues the invoice on payment. Gateway payments cannot be undone via `adminDeletePayment`.
+Validate with `cd functions && node scripts/validate-cashfree.mjs` (fakes, no keys).
+
 ## The fix pipeline (where state lives)
 
 1. `classifyTask` — Haiku call (`utils/classify.js`) returns `{ complexity, reason }`; drives the

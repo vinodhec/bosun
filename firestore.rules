@@ -98,8 +98,18 @@ service cloud.firestore {
     // Same shape as transactions: a member reads their org's invoices; only the Admin SDK
     // (adminAddCredits) ever writes them. The `counters` doc that numbers them is fully
     // internal — clients never touch it (covered by the default-deny below).
+    // Payment fields (paidInr, dueInr, paymentStatus, paidAtMs, payments, gateway, cashfreeOrderId)
+    // are written ONLY by the Admin SDK — the Cashfree webhook / status check (utils/cashfreeSettle.js)
+    // or the operator's adminRecordPayment. Clients can never write an invoice, so never mark one paid.
     match /invoices/{invoiceId} {
       allow read:  if memberOf(resource.data.orgId);
+      allow write: if false;
+    }
+
+    // Cashfree orders we created (one per payment attempt). Backend-only, no client access at all:
+    // the checkout session id is returned by the callable, never read from here.
+    match /cashfreeOrders/{orderId} {
+      allow read:  if false;
       allow write: if false;
     }
 
