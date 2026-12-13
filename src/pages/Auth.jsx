@@ -3,6 +3,7 @@ import { useNavigate, Navigate, Link } from 'react-router-dom';
 import { signInWithGoogle, signUpWithEmail, loginWithEmail } from '../firebase/auth.js';
 import { useAuth } from '../hooks/useAuth.js';
 import { ensureUser } from '../firebase/functions.js';
+import { LegalFooterLinks } from '../legal/LegalLayout.jsx';
 
 function friendlyError(e) {
   const code = e?.code || '';
@@ -102,6 +103,8 @@ export default function Auth() {
         >
           {mode === 'signup' ? 'Already have an account? Sign in' : 'New here? Create an account'}
         </button>
+        <p className="mt-4 text-center text-xs text-ink-muted">By signing up you agree to our <a href="/terms" className="underline">Terms</a> and <a href="/privacy" className="underline">Privacy Policy</a>.</p>
+        <LegalFooterLinks className="mt-3 text-xs text-ink-muted" />
       </div>
     </div>
   );

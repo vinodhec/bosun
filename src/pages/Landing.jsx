@@ -1,4 +1,6 @@
 import { Link } from 'react-router-dom';
+import { LegalFooterLinks } from '../legal/LegalLayout.jsx';
+import { BUSINESS } from '../legal/business.js';
 
 const CAPABILITIES = [
   { icon: '🔧', title: 'Fix Issues', desc: 'Bugs, broken features, performance problems - we find and fix them.' },
@@ -52,7 +54,7 @@ export default function Landing() {
           <Link to="/auth" className="btn btn-primary btn-lg">
             Get Started Free
           </Link>
-          <Link to="/auth" className="btn btn-outline btn-lg">
+          <Link to="/pricing" className="btn btn-outline btn-lg">
             View pricing
           </Link>
         </div>
@@ -101,7 +103,9 @@ export default function Landing() {
       </main>
 
       <footer className="container-app border-t border-line py-8 text-center text-sm text-ink-muted mt-12">
-        <p>Made for India • Powered by Claude AI</p>
+        <LegalFooterLinks />
+        <p className="mt-3">Made for India • Powered by Claude AI</p>
+        <p className="mt-1">Bosun is operated by {BUSINESS.legalName} · GSTIN {BUSINESS.gstin}</p>
       </footer>
     </div>
   );
