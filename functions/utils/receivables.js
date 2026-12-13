@@ -11,7 +11,7 @@ const fail = (code, message) => Object.assign(new Error(message), { code });
 // `unpaidCreditInr` count the OPEN ones and gate the next auto top-up (utils/autoTopUp.js). When a
 // payment settles one, or an undo re-opens one, those counters move with it — here, in the same
 // transaction, so the ledger and the credit line can never disagree.
-function autoTopUpDelta(invoices /* [{ data, wasPaid, nowPaid }] */) {
+export function autoTopUpDelta(invoices /* [{ data, wasPaid, nowPaid }] */) {
   let unpaid = 0, creditInr = 0;
   for (const { data, wasPaid, nowPaid } of invoices) {
     if (data.source !== 'auto_topup' || wasPaid === nowPaid) continue;
@@ -20,7 +20,7 @@ function autoTopUpDelta(invoices /* [{ data, wasPaid, nowPaid }] */) {
   }
   return { unpaid, creditInr };
 }
-function applyAutoTopUpDelta(tx, orgRef, orgData, delta) {
+export function applyAutoTopUpDelta(tx, orgRef, orgData, delta) {
   if (!delta.unpaid && !delta.creditInr) return {};
   const st = orgData?.autoTopUpState || {};
   return {
@@ -102,6 +102,8 @@ export async function deletePayment(db, paymentId) {
     const paySnap = await tx.get(payRef);
     if (!paySnap.exists) throw fail('not-found', 'Payment not found.');
     const p = paySnap.data();
+    // Money that arrived through the gateway really arrived — it is not the operator's to undo here.
+    if (p.gateway) throw fail('failed-precondition', 'This payment was received through Cashfree and cannot be deleted. Refund it from the Cashfree dashboard and adjust the books separately.');
     const orgRef = db.collection('organisations').doc(p.orgId);
     const orgSnap = await tx.get(orgRef);
     const allocations = Array.isArray(p.allocations) ? p.allocations : [];

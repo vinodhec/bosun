@@ -26,3 +26,14 @@ export const APIFY_TOKEN = defineSecret('APIFY_TOKEN');
 //   firebase functions:secrets:set GITHUB_APP_PRIVATE_KEY
 // then re-add the defineSecret here and list it in createTask's `secrets` array.
 // (Kept out of the build until set, so deploys don't require an unset secret.)
+
+// Cashfree payment gateway (utils/cashfree.js). Set each BEFORE deploying the functions that list
+// them (a deploy demands the secret exist):
+//   firebase functions:secrets:set CASHFREE_APP_ID
+//   firebase functions:secrets:set CASHFREE_SECRET_KEY
+//   firebase functions:secrets:set CASHFREE_ENV        # "sandbox" (default) or "production"
+// Missing keys never fake a payment: the payment functions throw a clear error instead.
+export const CASHFREE_APP_ID = defineSecret('CASHFREE_APP_ID');
+export const CASHFREE_SECRET_KEY = defineSecret('CASHFREE_SECRET_KEY');
+export const CASHFREE_ENV = defineSecret('CASHFREE_ENV');
+export const CASHFREE_SECRETS = [CASHFREE_APP_ID, CASHFREE_SECRET_KEY, CASHFREE_ENV];

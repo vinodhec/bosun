@@ -172,10 +172,26 @@ by terminating a session whose accrued cost crosses the tier ceiling.
 
 ---
 
-## 5. Sequence — operator adds credits (no self-serve payment)
+## 5. Sequence — operator adds credits; invoices are paid through Cashfree
 
 Credits live at the **organisation** level and are seeded by the operator from the
-admin panel. No Razorpay in v1.
+admin panel (or opening credit at onboarding approval): credit first, UNPAID invoice, client pays
+later. The client can pay that invoice through **Cashfree** (hosted checkout, UPI mainly;
+`handlers/cashfree.js`, `utils/cashfree.js`, `utils/cashfreeSettle.js`); a client can also
+self top-up. There is no Razorpay (the old `createRazorpayOrder` wiring never had a backend).
+
+- `createInvoicePaymentOrder`: the amount is the invoice's stored balance due, never a client
+  number; order id `bsn_<invoiceId>_<attempt>`, reused while Cashfree still has it ACTIVE.
+- `cashfreeWebhook` (signature = base64 HMAC-SHA256(secret, timestamp + rawBody)) and the client's
+  `checkCashfreePayment` (fetches the order from Cashfree) both run `settleCashfreePayment`, ONE
+  transaction, idempotent on `payments/cf_<orderId>`: invoice paidInr/paymentStatus + a `gateway`
+  block (invoice no, order id, cf_payment_id, method, gross, fee/tax if sent, paid at).
+- Approval/auto-top-up invoices: only marked paid (wallet was credited up front). A **self top-up**
+  (`createWalletTopUpOrder`) credits the wallet and issues the SW/ invoice only on verified payment,
+  in the same transaction, so there are no abandoned invoices or gaps in the series.
+- Missing keys fail closed (no dev mode). `cashfreeOrders/*` is backend-only.
+
+(Original v1 note: the operator seeds credits by hand; the sequence below still applies.)
 
 ```mermaid
 sequenceDiagram
@@ -230,7 +246,7 @@ transaction reads in the security rules.
 | Piece | Status |
 |---|---|
 | SPA (8 pages), hooks, components | ✅ built, compiles |
-| Functions: signup credit, classify, createTask, completeTask, Razorpay order + webhook | ✅ built, syntax-checked |
+| Functions: signup credit, classify, createTask, completeTask, Cashfree order + webhook (§5) | built; not yet run against Cashfree sandbox |
 | Shared billing logic | ✅ built, unit-asserted |
 | Security rules (Firestore + Storage) | ✅ built |
 | `githubCallback` (write `sites/{uid}` after install) | ⏳ pending (needs the GitHub App created) |

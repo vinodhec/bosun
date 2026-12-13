@@ -6,6 +6,7 @@ import Dashboard from './pages/Dashboard.jsx';
 import Admin from './pages/Admin.jsx';
 import Onboarding from './pages/Onboarding.jsx';
 import SharedItem from './pages/SharedItem.jsx';
+import TopUp from './pages/TopUp.jsx';
 
 function RequireAuth({ children }) {
   const { user, loading } = useAuth();
@@ -28,6 +29,7 @@ export default function App() {
       <Route path="/auth" element={<Auth />} />
       <Route path="/dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
       <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
+      <Route path="/topup" element={<RequireAuth><TopUp /></RequireAuth>} />
       <Route path="/onboarding" element={<RequireAuth><Onboarding /></RequireAuth>} />
       <Route path="/shared/:type/:id" element={<RequireAuth><SharedItem /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />

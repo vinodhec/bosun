@@ -231,6 +231,10 @@ export function invoiceSummary(inv) {
     paymentStatus: paymentStatusOf(inv),
     paidAtMs: inv.paidAtMs || null,
     hasShareLink: !!inv.shareToken,
+    // Cashfree payment (set only by the webhook / status check; see utils/cashfreeSettle.js).
+    paymentId: inv.gateway?.cfPaymentId || null,
+    paymentMethod: inv.gateway?.paymentMethod || null,
+    gatewayOrderId: inv.gateway?.orderId || null,
   };
 }
 

@@ -950,7 +950,7 @@ function OrgInvoices({ orgId, invoices, onChanged }) {
     } catch { setErr('Could not create the payment-due link.'); }
   };
 
-  const methodLabel = { upi: 'UPI', bank: 'Bank', cash: 'Cash', other: 'Other' };
+  const methodLabel = { upi: 'UPI', bank: 'Bank', cash: 'Cash', other: 'Other', cashfree: 'Cashfree' };
   const dateOf = (ms) => (ms ? new Date(ms).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 
   return (
@@ -980,6 +980,7 @@ function OrgInvoices({ orgId, invoices, onChanged }) {
                 <p className="text-xs text-ink-soft">
                   {dateOf(iv.issuedAtMs)} · {formatINR(iv.totalInr)} · {iv.buyerName || '—'}
                   {iv.paymentStatus === 'paid' && iv.paidAtMs ? ` · paid ${dateOf(iv.paidAtMs)}` : ''}
+                  {iv.paymentId ? ` · Cashfree ${iv.paymentMethod || ''} · payment ${iv.paymentId} · order ${iv.gatewayOrderId || ''}` : ''}
                 </p>
               </div>
               <div className="flex shrink-0 flex-wrap gap-1.5">

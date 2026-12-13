@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { listMyInvoices, getMyInvoiceHtml, getMyInvoiceShareLink } from '@/firebase/functions';
+import { listMyInvoices, getMyInvoiceHtml, getMyInvoiceShareLink, createInvoicePaymentOrder, checkCashfreePayment } from '@/firebase/functions';
+import { openCashfreeCheckout, needsPhone } from '@/utils/cashfreeCheckout.js';
 import { shareOnWhatsApp } from '@/utils/share.js';
 
 const fmt = (n) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -29,6 +30,35 @@ export default function InvoicesPanel({ orgId }) {
   const [rows, setRows] = useState(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [payingId, setPayingId] = useState(null);   // invoice being paid / awaiting a phone number
+  const [askPhone, setAskPhone] = useState(null);   // invoice id that needs a mobile number first
+  const [phone, setPhone] = useState('');
+  const [note, setNote] = useState('');
+
+  const reload = () => listMyInvoices(orgId ? { orgId } : {}).then(({ data }) => setRows(data?.invoices || [])).catch(() => {});
+
+  // Back from Cashfree checkout (?cf_order=…): ask the server to confirm (it asks Cashfree), then refresh.
+  useEffect(() => {
+    const order = new URLSearchParams(window.location.search).get('cf_order');
+    if (!order) return undefined;
+    let live = true;
+    setOpen(true); setNote('Confirming your payment…');
+    (async () => {
+      for (let i = 0; i < 6 && live; i += 1) {
+        try {
+          const { data } = await checkCashfreePayment({ orderId: order });
+          if (!live) return;
+          if (data.status === 'paid') { setNote('Payment received. Thank you!'); await reload(); return; }
+          if (data.status === 'review') { setNote('We received your payment and will confirm it shortly.'); return; }
+          if (data.status !== 'pending') { setNote('That payment did not go through. You have not been charged.'); return; }
+        } catch { /* retry */ }
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      if (live) setNote('Still waiting for the bank to confirm. This will update on its own.');
+    })();
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // One lightweight call on mount / org switch decides both access AND fills the list.
   useEffect(() => {
@@ -59,6 +89,19 @@ export default function InvoicesPanel({ orgId }) {
     }
   }
 
+  async function pay(id, mobile) {
+    setErr(''); setNote(''); setPayingId(id);
+    try {
+      const { data } = await createInvoicePaymentOrder({ invoiceId: id, ...(mobile ? { phone: mobile } : {}) });
+      if (data.alreadyPaid) { setNote('This invoice is already paid.'); setPayingId(null); await reload(); return; }
+      await openCashfreeCheckout(data); // redirects to Cashfree's hosted checkout
+    } catch (e) {
+      setPayingId(null);
+      if (needsPhone(e)) { setAskPhone(id); return; }
+      setErr(e?.code === 'functions/failed-precondition' && e?.message ? e.message : 'Could not start the payment. Please try again.');
+    }
+  }
+
   async function share(id) {
     setErr('');
     try {
@@ -84,6 +127,7 @@ export default function InvoicesPanel({ orgId }) {
         <div className="card mt-2 p-3 sm:min-w-[22rem]">
           {busy && <p className="text-sm text-ink-soft">Loading…</p>}
           {err && <p className="text-sm text-red-600">{err}</p>}
+          {note && <p className="text-sm text-green-700">{note}</p>}
           {!busy && !err && rows && rows.length === 0 && (
             <p className="text-sm text-ink-soft">No invoices yet. One is created each time credits are added.</p>
           )}
@@ -99,7 +143,19 @@ export default function InvoicesPanel({ orgId }) {
                       <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink"><span className="truncate">{r.number}</span><StatusChip inv={r} /></p>
                       <p className="text-xs text-ink-soft">{date(r.issuedAtMs)} · {fmt(r.totalInr)}{r.paymentStatus === 'paid' && r.paidAtMs ? ` · paid ${date(r.paidAtMs)}` : ''}</p>
                     </div>
-                    <div className="flex shrink-0 gap-1.5">
+                    <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+                      {r.paymentStatus !== 'paid' && r.dueInr > 0 && (
+                        askPhone === r.id ? (
+                          <span className="flex items-center gap-1">
+                            <input className="w-32 rounded-lg border border-line px-2 py-1 text-xs" inputMode="numeric" placeholder="Mobile number" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                            <button type="button" className="btn btn-sm bg-brand-600 text-white" onClick={() => { setAskPhone(null); pay(r.id, phone); }}>Continue</button>
+                          </span>
+                        ) : (
+                          <button type="button" disabled={payingId === r.id} onClick={() => pay(r.id)} className="btn btn-sm bg-brand-600 text-white hover:bg-brand-700 disabled:opacity-60">
+                            {payingId === r.id ? 'Opening…' : `Pay now · ${fmt0(r.dueInr)}`}
+                          </button>
+                        )
+                      )}
                       <button type="button" onClick={() => download(r.id)} className="btn btn-outline btn-sm">
                         Download
                       </button>
