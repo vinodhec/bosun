@@ -138,6 +138,7 @@ export const listMyInvoices = httpsCallable(functions, 'listMyInvoices');
 export const getMyInvoiceHtml = httpsCallable(functions, 'getMyInvoiceHtml');
 export const getMyInvoiceShareLink = httpsCallable(functions, 'getMyInvoiceShareLink');
 
-// Self-onboarding requests (operator side). Clients create their own request directly in Firestore.
+// Self-onboarding: the client submits via callable (no direct Firestore write); operator list/resolve.
+export const submitOnboardingRequest = httpsCallable(functions, 'submitOnboardingRequest');
 export const adminListOnboardingRequests = httpsCallable(functions, 'adminListOnboardingRequests');
 export const adminResolveOnboardingRequest = httpsCallable(functions, 'adminResolveOnboardingRequest');

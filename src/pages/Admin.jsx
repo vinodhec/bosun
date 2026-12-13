@@ -1945,12 +1945,14 @@ function Chats({ orgs }) {
 }
 
 // Self-onboarding requests. Approve = the same two existing calls the operator uses by hand
-// (adminCreateOrg, then adminSetUserOrg), then the request is closed with the new org id. No
-// credits, no Apify, no scraping: the rest of the b10 checklist stays manual.
+// (adminCreateOrg, then adminSetUserOrg), then the request is closed with the new org id and the
+// opening credit the operator typed (credited server-side through the shared wallet-credit path,
+// invoice left unpaid for the client). No payment collection, no Apify, no scraping.
 function OnboardingRequests({ onChanged }) {
   const [rows, setRows] = useState([]);
   const [busyId, setBusyId] = useState('');
   const [note, setNote] = useState('');
+  const [credits, setCredits] = useState({});
   const [error, setError] = useState('');
   const load = async () => {
     try { const { data } = await adminListOnboardingRequests({ status: 'pending' }); setRows(data.requests || []); }
@@ -1958,12 +1960,14 @@ function OnboardingRequests({ onChanged }) {
   };
   useEffect(() => { load(); }, []);
   const approve = async (r) => {
-    if (!window.confirm(`Create organisation "${r.businessName}" and give ${r.email} access? No credits are added.`)) return;
+    const credit = Math.round(Number(credits[r.id] || 0));
+    if (!Number.isFinite(credit) || credit < 0) { setError('Opening credit must be 0 or more.'); return; }
+    if (!window.confirm(`Create organisation "${r.businessName}" and give ${r.email} access?\n${credit > 0 ? `Opening credit ₹${credit} is added to the wallet and an UNPAID invoice is issued.` : 'No credit is added.'}`)) return;
     setBusyId(r.id); setError('');
     try {
       const { data } = await adminCreateOrg({ name: r.businessName });
       await adminSetUserOrg({ email: r.email, orgId: data.orgId });
-      await adminResolveOnboardingRequest({ uid: r.id, decision: 'approve', orgId: data.orgId });
+      await adminResolveOnboardingRequest({ uid: r.id, decision: 'approve', orgId: data.orgId, creditInr: credit });
       await load(); onChanged?.();
     } catch (e) { setError(e?.message || 'Approve failed. Check Organisations before retrying (an org may already exist).'); }
     finally { setBusyId(''); }
@@ -1984,9 +1988,10 @@ function OnboardingRequests({ onChanged }) {
           <li key={r.id} className="rounded-lg border border-line p-3">
             <div className="font-semibold text-ink">{r.businessName} <span className="font-normal text-ink-soft">— {r.city}</span></div>
             <div className="text-ink-soft">{r.contactName} · {r.phone} · {r.email}</div>
-            <div className="text-ink-soft">Wants: {r.lanes.join(', ')}</div>
+            <div className="text-ink-soft">GSTIN: {r.gstin || 'none'} · {r.billingAddress}</div>
             {r.notes && <div className="text-ink-soft">“{r.notes}”</div>}
             <div className="mt-2 flex flex-wrap items-center gap-2">
+              <input className="w-32 rounded-lg border border-line px-2 py-1 text-sm" type="number" min="0" placeholder="opening credit ₹" value={credits[r.id] ?? ''} onChange={(e) => setCredits((c) => ({ ...c, [r.id]: e.target.value }))} />
               <button className={btn} disabled={busyId === r.id} onClick={() => approve(r)}>Approve</button>
               <input className="rounded-lg border border-line px-2 py-1 text-sm" placeholder="reject note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
               <button className="rounded-lg border border-line px-3 py-1.5 text-sm" disabled={busyId === r.id} onClick={() => reject(r)}>Reject</button>

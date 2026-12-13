@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
+import { getDoc } from 'firebase/firestore';
 import { useAuth } from '../hooks/useAuth.js';
 import { onboardingRequestRef } from '../firebase/firestore.js';
+import { submitOnboardingRequest } from '../firebase/functions.js';
 import Navbar from '../components/Navbar.jsx';
-import { ONBOARDING_LANES, ONBOARDING_LIMITS, validateOnboardingInput } from '@shared/onboarding.js';
+import { ONBOARDING_LIMITS, CONSENT_TEXT, validateOnboardingInput } from '@shared/onboarding.js';
 
 const field = 'w-full rounded-lg border border-line px-3 py-2 outline-none focus:border-brand-500';
 const btn = 'rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white transition hover:bg-brand-700 disabled:opacity-60';
@@ -14,7 +15,7 @@ const btn = 'rounded-lg bg-brand-600 px-4 py-2 font-semibold text-white transiti
 export default function Onboarding() {
   const { user } = useAuth();
   const [existing, setExisting] = useState(undefined); // undefined = loading, null = none
-  const [form, setForm] = useState({ businessName: '', contactName: '', phone: '', city: '', lanes: [], notes: '' });
+  const [form, setForm] = useState({ businessName: '', contactName: '', phone: '', city: '', gstin: '', billingAddress: '', notes: '', consent: false });
   const [errors, setErrors] = useState({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -27,10 +28,6 @@ export default function Onboarding() {
   }, [user]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
-  const toggleLane = (key) => setForm((f) => ({
-    ...f, lanes: f.lanes.includes(key) ? f.lanes.filter((k) => k !== key) : [...f.lanes, key],
-  }));
-
   const submit = async (e) => {
     e.preventDefault();
     setErr('');
@@ -39,14 +36,12 @@ export default function Onboarding() {
     if (!ok) return;
     setBusy(true);
     try {
-      const doc = {
-        userId: user.uid, email: user.email, ...value, status: 'pending', createdAt: serverTimestamp(),
-      };
-      if (!doc.notes) delete doc.notes;
-      await setDoc(onboardingRequestRef(user.uid), doc);
-      setExisting({ ...doc, status: 'pending' });
-    } catch {
-      setErr('We could not send your request. Please try again in a minute.');
+      await submitOnboardingRequest(form);
+      setExisting({ ...value, status: 'pending' });
+    } catch (e2) {
+      setErr(e2?.code === 'functions/already-exists'
+        ? 'You have already sent a request. Reload this page to see its status.'
+        : 'We could not send your request. Please check the details and try again in a minute.');
     } finally { setBusy(false); }
   };
 
@@ -83,7 +78,7 @@ export default function Onboarding() {
       <div>
         <h1 className="text-xl font-bold text-ink">Get started with Bosun</h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Tell us about your business. We’ll review your request and set up your account. Nothing is charged by sending this.
+          Tell us about your business. We’ll review your request and set up your account. Nothing is charged by sending this. Credits are added by the Bosun team and invoiced to you.
         </p>
       </div>
       {err && <p className="rounded-xl bg-rose-50 px-4 py-2 text-sm text-bad">{err}</p>}
@@ -103,22 +98,23 @@ export default function Onboarding() {
         <input className={field} value={form.city} onChange={set('city')} maxLength={L.city.max} />
         {fieldErr('city')}
       </label>
-      <fieldset>
-        <legend className="text-sm font-medium text-ink">What do you want help with?</legend>
-        <div className="mt-1 space-y-1">
-          {ONBOARDING_LANES.map((l) => (
-            <label key={l.key} className="flex items-center gap-2 text-sm text-ink">
-              <input type="checkbox" checked={form.lanes.includes(l.key)} onChange={() => toggleLane(l.key)} />
-              {l.label}
-            </label>
-          ))}
-        </div>
-        {fieldErr('lanes')}
-      </fieldset>
+      <label className="block text-sm font-medium text-ink">GSTIN (optional)
+        <input className={field} value={form.gstin} onChange={set('gstin')} maxLength={L.gstin.len + 4} placeholder="15 characters, leave blank if you have none" />
+        {fieldErr('gstin')}
+      </label>
+      <label className="block text-sm font-medium text-ink">Billing address
+        <textarea className={field} rows={3} value={form.billingAddress} onChange={set('billingAddress')} maxLength={L.billingAddress.max} />
+        {fieldErr('billingAddress')}
+      </label>
       <label className="block text-sm font-medium text-ink">Anything else we should know? (optional)
         <textarea className={field} rows={3} value={form.notes} onChange={set('notes')} maxLength={L.notes.max} />
         {fieldErr('notes')}
       </label>
+      <label className="flex items-start gap-2 text-xs text-ink-soft">
+        <input type="checkbox" className="mt-0.5" checked={form.consent} onChange={(e) => setForm((f) => ({ ...f, consent: e.target.checked }))} />
+        <span>{CONSENT_TEXT}</span>
+      </label>
+      {fieldErr('consent')}
       <button className={btn} disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>
     </form>,
   );
