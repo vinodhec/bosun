@@ -12,6 +12,7 @@ export default function Terms() {
 
       <h2>2. Your account</h2>
       <ul>
+        <li>Bosun is offered for business use only (B2B), not for personal or consumer use.</li>
         <li>Accounts are for businesses. You must give correct information, and keep your login safe.</li>
         <li>You are responsible for what happens under your account.</li>
         <li>Access may be created after a short review of your sign-up request. We can decline a request.</li>
@@ -27,7 +28,7 @@ export default function Terms() {
       </ul>
 
       <h2>4. Refunds and cancellation</h2>
-      <p>See the <a className="text-brand-600 underline" href="/refund">Cancellation and Refund Policy</a>. You can stop using Bosun at any time.</p>
+      <p>Wallet credit and the platform fee are non-refundable and non-transferable once added, with the limited exceptions in the <a className="text-brand-600 underline" href="/refund">Cancellation and Refund Policy</a>. You can stop using Bosun at any time.</p>
 
       <h2>5. AI output, and your responsibility</h2>
       <ul>

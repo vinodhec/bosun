@@ -8,26 +8,28 @@ export default function Refund() {
 
       <h2>Cancellation</h2>
       <ul>
-        <li>You can stop using Bosun at any time. There is no subscription, no auto-renewal and no cancellation fee.</li>
-        <li>Wallet credit does not expire on its own; you simply stop topping up.</li>
+        <li>There is no subscription and no auto-renewal. You can stop using Bosun at any time.</li>
+        <li>Unused wallet credit stays non-refundable when you stop.</li>
       </ul>
 
-      <h2>What the wallet is</h2>
-      <p>Wallet credit is prepaid for software services. Money is deducted only when a piece of work is completed. Failed runs are not charged.</p>
+      <h2>Wallet credit and platform fee</h2>
+      <p>Wallet credit is prepaid for software services. Credit and the platform fee are non-refundable and non-transferable once added, whether used or unused. Failed runs are not charged.</p>
 
-      <h2>Refunds</h2>
+      <h2>Exceptions</h2>
+      <p>These are refunded in full to the original payment method within 7 working days:</p>
       <ul>
-        <li><strong>Unused credit:</strong> refundable on your written request made within 30 days of the top-up.</li>
-        <li><strong>Not refundable:</strong> credit already used for completed work, and the 10% platform fee.</li>
-        <li><strong>Duplicate or failed payment:</strong> if you were charged twice, or the payment was debited but the credit did not reach your wallet, you get a full refund.</li>
-        <li><strong>GST:</strong> GST on a refunded amount is adjusted through a credit note against the original invoice.</li>
+        <li>a duplicate payment, or</li>
+        <li>an amount debited for a failed payment or top-up that was not credited to your wallet.</li>
       </ul>
 
-      <h2>How and when</h2>
-      <ul>
-        <li>Write to <EmailLink /> with your registered email and the payment details.</li>
-        <li>Once approved, the refund goes back to the original payment method within 7 working days.</li>
-      </ul>
+      <h2>Service not delivered</h2>
+      <p>If a paid service is not delivered because of a fault on our side, we will redo it or put the charged amount back into your wallet as credit (not cash).</p>
+
+      <h2>Other requests</h2>
+      <p>Any other refund is at our sole discretion, and is given as wallet credit by default. Where a refund is made, GST is adjusted by credit note.</p>
+
+      <h2>How to ask</h2>
+      <p>Write to <EmailLink /> with your registered email and the payment details.</p>
 
       <p>Questions: {B.phone}. Governing law: India; jurisdiction {B.jurisdiction}.</p>
     </LegalLayout>
