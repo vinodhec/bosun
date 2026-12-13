@@ -7,7 +7,7 @@ export default function Contact() {
       <p>Bosun is a service operated by <strong>{B.legalName}</strong> (proprietor: {B.proprietor}).</p>
       <ul>
         <li><strong>Registered address:</strong> {B.address}</li>
-        <li><strong>Phone:</strong> {B.phone}</li>
+        {B.phone ? <li><strong>Phone:</strong> {B.phone}</li> : null}
         <li><strong>Email:</strong> <EmailLink /></li>
         <li><strong>GSTIN:</strong> {B.gstin}</li>
         <li><strong>Website:</strong> {B.site}</li>

@@ -41,7 +41,7 @@ export default function Privacy() {
       </ul>
 
       <h2>6. Your choices</h2>
-      <p>You can ask to see, correct or delete your information, or withdraw consent, by writing to <EmailLink /> or calling {B.phone}. We will reply within a reasonable time. You can also revoke our GitHub access at any time from your GitHub settings.</p>
+      <p>You can ask to see, correct or delete your information, or withdraw consent, by writing to <EmailLink />{B.phone ? <> or calling {B.phone}</> : null}. We will reply within a reasonable time. You can also revoke our GitHub access at any time from your GitHub settings.</p>
 
       <h2>7. Security</h2>
       <p>We use access rules, encryption in transit and restricted storage for secrets. No system is perfectly secure, so please keep your password safe.</p>

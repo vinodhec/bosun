@@ -23,7 +23,7 @@ export function Operator() {
   return (
     <p>
       Bosun is a service operated by <strong>{B.legalName}</strong> (proprietor: {B.proprietor}),
-      GSTIN {B.gstin}, {B.address}. Phone: {B.phone}.
+      GSTIN {B.gstin}, {B.address}.{B.phone ? <> Phone: {B.phone}.</> : null}
     </p>
   );
 }

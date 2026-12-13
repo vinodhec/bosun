@@ -7,8 +7,9 @@ export const BUSINESS = {
   legalName: 'SRI BALAMURUGAN TRADERS',
   proprietor: 'THANGAVEL S',
   gstin: '33ACJPT9393A1ZC',
-  address: '96 N.M.K Compound, Old Karur Road, opp PWD office, Konavaikkal, Erode, Tamil Nadu - 638002',
-  phone: '9443025052, 9443125052',
+  address: 'Erode, Tamil Nadu, India',
+  // TODO(founder): Cashfree activation needs one valid contact phone on the site; empty = not shown.
+  phone: '',
   // TODO(founder): no support email exists anywhere in the repo (only the admin login address).
   // Put the real support address here before going live; the pages show it as-is.
   email: 'support@REPLACE-WITH-REAL-EMAIL.example',

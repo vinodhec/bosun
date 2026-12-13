@@ -50,7 +50,7 @@ export default function Terms() {
       <p>These terms are governed by the laws of India. Courts at {B.jurisdiction} have jurisdiction, subject to any rights you have under consumer law.</p>
 
       <h2>10. Changes and contact</h2>
-      <p>We may update these terms; the date above shows the latest version. Questions: <EmailLink /> or {B.phone}.</p>
+      <p>We may update these terms; the date above shows the latest version. Questions: <EmailLink />{B.phone ? <> or {B.phone}</> : null}.</p>
     </LegalLayout>
   );
 }

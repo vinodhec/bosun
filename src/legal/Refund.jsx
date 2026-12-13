@@ -31,7 +31,7 @@ export default function Refund() {
       <h2>How to ask</h2>
       <p>Write to <EmailLink /> with your registered email and the payment details.</p>
 
-      <p>Questions: {B.phone}. Governing law: India; jurisdiction {B.jurisdiction}.</p>
+      <p>Questions: <EmailLink />{B.phone ? <> or {B.phone}</> : null}. Governing law: India; jurisdiction {B.jurisdiction}.</p>
     </LegalLayout>
   );
 }
