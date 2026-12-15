@@ -7,7 +7,7 @@
  *   one video     → X video, Instagram Reel, YouTube upload (public, or private + publishAt)
  *   no media      → X text post; Instagram and YouTube skipped
  */
-import { PLATFORMS } from './clients.js';
+import { PLATFORMS } from './config.js';
 
 export const LIMITS = {
   X_TEXT: 280,

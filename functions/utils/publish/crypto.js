@@ -11,7 +11,7 @@ export function loadKey(b64) {
 }
 
 /**
- * Encrypt a JSON value. `aad` binds the box to where it is stored (e.g. "etn/x") so a ciphertext
+ * Encrypt a JSON value. `aad` binds the box to where it is stored (e.g. "<orgId>/x") so a ciphertext
  * copied onto another client's or platform's record fails to decrypt.
  */
 export function encryptJson(value, key, aad = '') {

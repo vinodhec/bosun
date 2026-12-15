@@ -631,25 +631,35 @@ clip is a camera move over the real cover photo, and text-to-video is not used.
   (`listingPhotos` in the mappers), `/api/assistant/reel/route.ts`, and the `ReelCard` in
   `AssistantWidget.tsx` (poll → play → Share on WhatsApp / Download, "Made with Ask MaadiVeedu").
 
-## Social publishing service (ETN; not an org lane)
+## Social publishing service (org-scoped; first customer ETN)
 
-A separate service line: a client's CMS (first client: Erithazhal News, `etn`, integrated by
-OrcaTek) publishes a news item to the client's OWN X / Instagram / YouTube via
-`POST /api/publish/v1/posts` (API key in `X-API-Key`, stored hashed in `publishApiKeys`). Not billed,
-not wallet-gated, no Firebase Auth. Client-facing spec: `docs/ETN_PUBLISH_API.md`.
+A separate service line on top of the org model: an org's CMS (first customer: Erithazhal News,
+integrated by OrcaTek) publishes a news item to the org's OWN X / Instagram / YouTube via
+`POST /api/publish/v1/posts` (an org's API key in `X-API-Key`, sha256-hashed in `publishApiKeys`
+→ `orgId`). Not billed, not wallet-gated, no Firebase Auth. Client-facing spec + operator
+onboarding: `docs/ETN_PUBLISH_API.md`. No customer is named in code: ETN is onboarded as an ordinary
+org (Admin panel), our TEST org via `functions/scripts/publish-onboard.mjs --create-test-org`.
 
+- **Org state** (`utils/publish/orgs.js`): `organisations/{orgId}.publish` = `{ enabled` (per-org
+  switch, default off; off → POST 403 and the runner holds the org's jobs), `rateLimitPerMinute`,
+  non-secret `apps`/`accounts` mirrors `}`. Each org's own platform app credentials are set through
+  `PUT /api/publish/v1/admin/orgs/{orgId}/apps/{platform}` and stored encrypted in
+  `orgSecrets/{orgId}.publishApps` (merge writes; never env or defineSecret names).
 - **Functions** (`handlers/publish.js`): `publishApi` (HTTP; Hosting rewrites `/api/publish/**`,
   `/oauth/**`, `/publish-admin` to it — keep those rewrites ABOVE the SPA `**`), `publishPostCreated`
   (runs a new post), `publishWorker` (every minute: `publish_at`, retries, Instagram processing),
   `publishMaintenance` (daily token refresh, media purge). Logic in `utils/publish/*`; `routes.js`
   and `runner.js` take injected db/fetch/clock so `functions/test/publish` runs with no network
-  (`cd functions && npm test`, node:test).
-- **Tokens** are AES-256-GCM encrypted (`PUBLISH_TOKEN_KEY`, AAD `client/platform`) in
-  `publishTokens/{client}__{platform}`; X rotates refresh tokens, so refresh is single-flight via a
-  lock on that doc. App credentials are per client: secrets `<PREFIX>_<PLATFORM>_CLIENT_ID/_SECRET`.
+  (`cd functions && npm test`, node:test). Secrets: only `PUBLISH_ADMIN_KEY`, `PUBLISH_TOKEN_KEY`.
+- **Keys and limits**: operator API under `/api/publish/v1/admin/orgs/{orgId}` (X-Admin-Key) creates,
+  lists (prefix only) and revokes keys; per-key fixed-window rate limit in `publishRateLimits/{keyId}`
+  (key → org → env `PUBLISH_RATE_LIMIT_PER_MINUTE` → 60), 429 with `Retry-After`.
+- **Tokens** are AES-256-GCM encrypted (`PUBLISH_TOKEN_KEY`, AAD `orgId/platform`) in
+  `publishTokens/{orgId}__{platform}`; X rotates refresh tokens, so refresh is single-flight via a
+  lock on that doc. `/oauth/{p}/start?org_id=` builds the authorize URL from that org's app.
 - **Per-platform isolation**: each platform's job lives at `publishPosts/{id}.platforms.<p>`; progress
   ids (video id, IG container, post id) are saved as they happen so a retry never re-posts.
-- Media is copied once to `publish-media/{client}/{postId}/` (download-token URL for Instagram,
+- Media is copied once to `publish-media/{orgId}/{postId}/` (download-token URL for Instagram,
   streamed bytes for X/YouTube); URLs are SSRF-checked (https, no private hosts, redirects re-checked).
 
 ## Frontend conventions

@@ -1,6 +1,6 @@
 /**
  * Media handling for the publishing service. The caller gives public URLs; we copy each file into
- * our own Storage bucket ONCE per post (publish-media/{clientId}/{postId}/…) because:
+ * our own Storage bucket ONCE per post (publish-media/{orgId}/{postId}/…) because:
  *   - Instagram fetches media itself and needs a stable public URL → a download-token URL here
  *     (same pattern as mockStore/reel.js; bypasses storage.rules, unguessable),
  *   - X and YouTube need the bytes, uploaded in chunks → streamed back out of the bucket.
@@ -143,7 +143,7 @@ async function readAll(stream) {
  * already carry a storagePath are left alone. Returns { media, thumbnail } to persist on the post.
  */
 export async function ensureMediaCopied({ fetch, bucket, post, convert = toJpeg }) {
-  const base = `publish-media/${post.clientId}/${post.id}`;
+  const base = `publish-media/${post.orgId}/${post.id}`;
   const media = [];
   for (const [i, m] of post.media.entries()) {
     let item = m;

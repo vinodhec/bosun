@@ -8,9 +8,11 @@ and you can read the result per platform.
 - Format: JSON in, JSON out (`Content-Type: application/json`), UTF-8. Tamil text is fine everywhere.
 - Auth: an API key in the `X-API-Key` header. Bosun gives you the key once, over a private channel.
   Keep it server-side (never in a browser or app). If it leaks, ask us to revoke it and issue a new one.
+  The key belongs to ETN's organisation on Bosun: it only ever sees ETN's posts.
+- Rate limit: 60 requests per minute per key unless agreed otherwise (see §8).
 
 ```
-X-API-Key: etnpub_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+X-API-Key: bpub_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
 The accounts themselves are connected once by Bosun (OAuth with ETN's own X, Google and Instagram
@@ -100,7 +102,8 @@ curl -sS https://practicethedeal.com/api/publish/v1/posts/pst_Q2xh1nV4kq9r -H "X
 ```
 
 A platform may also carry `reason` (why it was skipped) and `warning` (published, but something
-optional did not work, e.g. the YouTube thumbnail).
+optional did not work, e.g. the YouTube thumbnail). If publishing is paused for your organisation, pending
+platforms stay as they are and the post carries `held_reason`; they resume when it is switched back on.
 
 `GET /posts?limit=20` lists your most recent posts (newest first, `limit` 1–100) as `{ "posts": [...] }`.
 
@@ -186,47 +189,87 @@ Every error has the same shape:
 | 400 | `INVALID_JSON` | The body is not valid JSON. |
 | 400 | `VALIDATION_FAILED` | A field is missing or over a limit; see `details[].field`. |
 | 401 | `UNAUTHORIZED` | Missing, wrong or revoked `X-API-Key`. |
+| 403 | `PUBLISH_DISABLED` | Publishing is switched off for your organisation (e.g. during onboarding or a pause). `GET` still works. Talk to Bosun. |
 | 404 | `NOT_FOUND` | No such post (or not yours), or unknown path. |
 | 405 | `METHOD_NOT_ALLOWED` | Wrong HTTP method for the path. |
 | 409 | `PLATFORM_NOT_CONNECTED` | A target platform is not connected or needs reconnecting on our side. Remove it from `targets`, or tell us. |
 | 409 | `IDEMPOTENCY_CONFLICT` | The `idempotency_key` was already used with a different body. |
+| 429 | `RATE_LIMITED` | Over the per-key limit. Wait `Retry-After` seconds, then resend (same `idempotency_key` is safe). |
 | 500 | `INTERNAL` | Our fault. Retrying with the same `idempotency_key` is safe. |
 
 Platform-side failures are not HTTP errors on our API: they show up per platform in `GET /posts/{id}`.
+
+## 8. Rate limit
+
+Each API key may make a fixed number of requests per minute (default 60; counted per calendar
+minute, all endpoints together). Every response carries `X-RateLimit-Limit` and
+`X-RateLimit-Remaining`; a `429 RATE_LIMITED` also carries `Retry-After` (seconds).
 
 ---
 
 ## Operator notes (Bosun only)
 
-**Connecting the accounts.** Open `https://practicethedeal.com/publish-admin`, enter the admin key,
-and press Connect for each platform; sign in as ETN's account on the platform's consent screen. The
-platform returns to the registered redirect URIs:
-`https://practicethedeal.com/oauth/{x,youtube,instagram}/callback`. Tokens are stored encrypted
-(AES-256-GCM) in Firestore `publishTokens/etn__{platform}`. Access tokens refresh on use; a daily job
-refreshes Instagram's 60-day token when under 15 days remain and touches X/Google weekly. If a
-refresh is refused (password change, revoked access), the screen shows "Reconnect needed".
+**Organisations.** The service sits on bosun's existing organisation model; there is no separate
+client table. A publishing customer is one `organisations/{orgId}` doc (created the normal way, Admin
+panel / `adminCreateOrg`). Its publishing state lives on that doc under `publish`
+(`enabled` on/off switch, default off; `rateLimitPerMinute`; non-secret `apps` and `accounts`
+mirrors). Everything else is keyed by `orgId`: `publishApiKeys` (sha256 of the key → orgId),
+`publishPosts.orgId`, `publishTokens/{orgId}__{platform}`, `publishRateLimits/{keyId}`,
+media under `publish-media/{orgId}/`. Each org brings its OWN platform apps; their credentials are
+stored encrypted (AES-256-GCM, `PUBLISH_TOKEN_KEY`, AAD `orgId/platform/app`) in
+`orgSecrets/{orgId}.publishApps` — never in code, env or Secret Manager names.
 
-The same screen has the upload form used for the YouTube API audit screencast (file URL, text fields,
-targets, schedule, live per-platform status).
-
-**API keys** (admin key in `X-Admin-Key`):
+**Onboarding an org** (the TEST org first, ETN later, same steps). Admin key in `X-Admin-Key`;
+`ORG` is the org id. `functions/scripts/publish-onboard.mjs` does steps 1–3 and 5 from a terminal
+(`--create-test-org` makes our internal TEST org; `--org <id> --apps apps.json --enable --new-key "label"`).
 
 ```bash
-# Mint a key for ETN (shown once; only its hash is stored)
-curl -sS -X POST https://practicethedeal.com/api/publish/v1/admin/api-keys \
-  -H "X-Admin-Key: $PUBLISH_ADMIN_KEY" -H "Content-Type: application/json" -d '{"label":"OrcaTek CMS"}'
-# Revoke by key_id
-curl -sS -X DELETE https://practicethedeal.com/api/publish/v1/admin/api-keys/<key_id> -H "X-Admin-Key: $PUBLISH_ADMIN_KEY"
-# Connection status
-curl -sS https://practicethedeal.com/api/publish/v1/admin/accounts -H "X-Admin-Key: $PUBLISH_ADMIN_KEY"
+A="X-Admin-Key: $PUBLISH_ADMIN_KEY"; API=https://practicethedeal.com/api/publish/v1
+# 0. Create the org in the Admin panel (or: node scripts/publish-onboard.mjs --create-test-org)
+curl -sS $API/admin/orgs -H "$A"                                   # find its org_id
+# 1. The org's own platform apps (one call per platform; secret stored encrypted, never echoed)
+curl -sS -X PUT $API/admin/orgs/$ORG/apps/youtube -H "$A" -H "Content-Type: application/json" \
+  -d '{"client_id":"...","client_secret":"..."}'                   # response gives the redirect_uri
+# 2. Switch publishing on (and optionally the org's default per-key limit)
+curl -sS -X PATCH $API/admin/orgs/$ORG -H "$A" -H "Content-Type: application/json" \
+  -d '{"publish_enabled":true,"rate_limit_per_minute":60}'
+# 3. Connect each account: /publish-admin → pick the org → Connect (or POST /oauth/{p}/start?org_id=$ORG
+#    and open authorize_url); the account owner approves on the platform's screen.
+# 4. Check
+curl -sS $API/admin/orgs/$ORG -H "$A"
+# 5. Mint the client's key (shown once; only its sha256 is stored). Optional per-key limit.
+curl -sS -X POST $API/admin/orgs/$ORG/api-keys -H "$A" -H "Content-Type: application/json" \
+  -d '{"label":"CMS prod","rate_limit_per_minute":60}'
+curl -sS $API/admin/orgs/$ORG/api-keys -H "$A"                     # list: prefix + metadata only
+curl -sS -X DELETE $API/admin/orgs/$ORG/api-keys/<key_id> -H "$A"  # revoke, effective at once
 ```
 
-**Secret Manager names** (bound to the functions; values never in the repo):
-`PUBLISH_ADMIN_KEY`, `PUBLISH_TOKEN_KEY` (32 random bytes, base64), `ETN_X_CLIENT_ID`,
-`ETN_X_CLIENT_SECRET`, `ETN_YOUTUBE_CLIENT_ID`, `ETN_YOUTUBE_CLIENT_SECRET`,
-`ETN_INSTAGRAM_CLIENT_ID`, `ETN_INSTAGRAM_CLIENT_SECRET`. Plain env: `PUBLISH_BASE_URL` (default
-`https://practicethedeal.com`), optional `PUBLISH_MEDIA_BUCKET`. Rotating `PUBLISH_TOKEN_KEY` makes
-stored tokens unreadable: reconnect all three afterwards.
+Errors on the operator side: `400 UNKNOWN_ORG` (start/posts without a valid `org_id`), `404
+UNKNOWN_ORG` (admin path), `409 APP_NOT_CONFIGURED` (connect before the org's app is set).
+The upload screen and the posts endpoints also accept `X-Admin-Key` + `?org_id=` to act as an org.
+
+**On/off switch.** `PATCH publish_enabled:false` stops new posts at once (403) and holds the org's
+queued, waiting and retrying platform jobs (`held_reason` on the post; no attempts used); turning it
+back on resumes them within a minute. Caveat: a YouTube video already uploaded as private with
+`publish_at` is made public by YouTube itself; switching off does not stop that.
+
+**Rate limit.** Per key, fixed one-minute window in `publishRateLimits/{keyId}`. Limit = the key's
+`rate_limit_per_minute`, else the org's, else env `PUBLISH_RATE_LIMIT_PER_MINUTE`, else 60.
+
+**Connecting the accounts.** Each platform returns to the registered redirect URIs
+`https://practicethedeal.com/oauth/{x,youtube,instagram}/callback` (register them in the org's own
+apps). Tokens are stored encrypted in `publishTokens/{orgId}__{platform}`. Access tokens refresh on
+use; a daily job refreshes Instagram's 60-day token when under 15 days remain and touches X/Google
+weekly. If a refresh is refused (password change, revoked access), the org shows "needs reconnect".
+
+The same screen has the upload form used for the YouTube API audit screencast (file URL, text fields,
+targets, schedule, live per-platform status), run against the TEST org.
+
+**Secret Manager names** (bound to the functions; values never in the repo): `PUBLISH_ADMIN_KEY`,
+`PUBLISH_TOKEN_KEY` (32 random bytes, base64). Plain env: `PUBLISH_BASE_URL` (default
+`https://practicethedeal.com`), optional `PUBLISH_MEDIA_BUCKET`, optional
+`PUBLISH_RATE_LIMIT_PER_MINUTE`. Rotating `PUBLISH_TOKEN_KEY` makes stored tokens AND stored app
+secrets unreadable: re-PUT every org's apps and reconnect afterwards.
 
 **Platform prerequisites.** Google: the OAuth consent screen must be **In production** (in Testing,
 refresh tokens die after 7 days), and until the YouTube API audit passes, uploads from an unverified
@@ -235,9 +278,6 @@ needs Advanced Access to `instagram_business_content_publish` for a non-tester a
 allows 100 API posts per 24 h. X: the app's plan must allow `POST /2/tweets` and media upload
 volume.
 
-**Adding another client.** One entry in `CLIENTS` (`functions/utils/publish/clients.js`), its six
-`<PREFIX>_<PLATFORM>_CLIENT_ID/_SECRET` secrets added to `PUBLISH_SECRETS`, the same redirect URIs
-registered in its apps, then connect with `?client_id=<id>` on the start endpoints.
-
-Code: `functions/handlers/publish.js` (functions), `functions/utils/publish/*` (logic),
-`functions/test/publish/*` (tests: `cd functions && npm test`).
+Code: `functions/handlers/publish.js` (functions), `functions/utils/publish/*` (logic; `orgs.js` for
+the org model), `functions/scripts/publish-onboard.mjs` (onboarding), `functions/test/publish/*`
+(tests: `cd functions && npm test`).

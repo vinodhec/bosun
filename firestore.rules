@@ -177,9 +177,11 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Social publishing service (handlers/publish.js): posts, idempotency keys, hashed API keys,
-    // one-time OAuth states and ENCRYPTED platform tokens. Backend-only; clients reach posts through
-    // the API-key HTTP endpoint, never Firestore.
+    // Social publishing service (handlers/publish.js), scoped to organisations/{orgId}: posts,
+    // idempotency keys, hashed per-org API keys, per-key rate counters, one-time OAuth states and
+    // ENCRYPTED platform tokens. Backend-only; an org's CMS reaches its posts through the API-key
+    // HTTP endpoint, never Firestore. (Non-secret status is mirrored on organisations/{orgId}.publish;
+    // the org's app secrets live encrypted in orgSecrets/{orgId}.publishApps.)
     match /publishPosts/{id} {
       allow read, write: if false;
     }
@@ -187,6 +189,9 @@ service cloud.firestore {
       allow read, write: if false;
     }
     match /publishApiKeys/{id} {
+      allow read, write: if false;
+    }
+    match /publishRateLimits/{id} {
       allow read, write: if false;
     }
     match /publishOauthStates/{id} {

@@ -19,7 +19,7 @@ export function renderResultPage({ title, message, ok }) {
 export function renderAdminPage() {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>ETN Publisher</title>
+<meta name="robots" content="noindex"><title>Bosun Publisher</title>
 <style>
 body{font:15px system-ui,sans-serif;max-width:860px;margin:24px auto;padding:0 16px;color:#1b1f24;background:#f7f8fb}
 h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:0 0 12px}
@@ -37,8 +37,8 @@ table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px;bord
 pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-size:13px}
 </style></head>
 <body>
-<h1>ETN Publisher</h1>
-<p class="muted">Erithazhal News — publish one news item to X, Instagram and YouTube. Internal tool.</p>
+<h1>Bosun Publisher</h1>
+<p class="muted">Publish one news item to an organisation's own X, Instagram and YouTube accounts. Internal tool.</p>
 
 <section>
   <h2>1. Admin key</h2>
@@ -48,12 +48,18 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
 </section>
 
 <section>
-  <h2>2. Connected accounts</h2>
+  <h2>2. Organisation</h2>
+  <select id="org"></select>
+  <p class="muted" id="orgState"></p>
+</section>
+
+<section>
+  <h2>3. Connected accounts</h2>
   <table><thead><tr><th>Platform</th><th>Status</th><th></th></tr></thead><tbody id="accounts"></tbody></table>
 </section>
 
 <section>
-  <h2>3. Publish</h2>
+  <h2>4. Publish</h2>
   <form id="form">
     <div class="row">
       <div><label for="mediaUrl">Media file URL (https)</label><input type="url" id="mediaUrl" placeholder="https://…/clip.mp4"></div>
@@ -93,10 +99,14 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
 <script>
 (() => {
   const $ = (id) => document.getElementById(id);
-  const KEY = 'etnPublishAdminKey';
+  const KEY = 'bosunPublishAdminKey';
+  const ORG = 'bosunPublishOrg';
+  const org = () => sessionStorage.getItem(ORG) || '';
+  const withOrg = (path) => path + (path.includes('?') ? '&' : '?') + 'org_id=' + encodeURIComponent(org());
   const key = () => sessionStorage.getItem(KEY) || '';
   $('adminKey').value = key();
-  $('saveKey').onclick = () => { sessionStorage.setItem(KEY, $('adminKey').value.trim()); loadAccounts(); loadRecent(); };
+  $('saveKey').onclick = () => { sessionStorage.setItem(KEY, $('adminKey').value.trim()); loadOrgs(); };
+  $('org').onchange = () => { sessionStorage.setItem(ORG, $('org').value); loadAccounts(); loadRecent(); };
 
   async function api(method, path, body) {
     const res = await fetch(path, { method, headers: { 'X-Admin-Key': key(), 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -108,21 +118,36 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
   const pill = (s) => el('span', s, 'pill ' + s);
   const NAMES = { x: 'X', instagram: 'Instagram', youtube: 'YouTube' };
 
+  async function loadOrgs() {
+    const sel = $('org'); sel.textContent = '';
+    if (!key()) return;
+    try {
+      const { orgs } = await api('GET', '/api/publish/v1/admin/orgs');
+      for (const o of orgs) { const op = el('option', o.name + (o.publish_enabled ? '' : ' (publishing off)')); op.value = o.org_id; sel.appendChild(op); }
+      if (!orgs.some((o) => o.org_id === org()) && orgs.length) sessionStorage.setItem(ORG, orgs[0].org_id);
+      sel.value = org();
+    } catch (e) { $('orgState').textContent = e.message; }
+    loadAccounts(); loadRecent();
+  }
+
   async function loadAccounts() {
     const tb = $('accounts'); tb.textContent = '';
-    if (!key()) { const tr = el('tr'); tr.appendChild(el('td', 'Enter the admin key first.')); tb.appendChild(tr); return; }
+    if (!key() || !org()) { const tr = el('tr'); tr.appendChild(el('td', 'Enter the admin key and pick an organisation first.')); tb.appendChild(tr); return; }
     try {
-      const { accounts } = await api('GET', '/api/publish/v1/admin/accounts');
+      const o = await api('GET', '/api/publish/v1/admin/orgs/' + encodeURIComponent(org()));
+      $('orgState').textContent = 'Publishing is ' + (o.publish_enabled ? 'ON' : 'OFF') + ' for ' + o.name + '.';
+      const accounts = o.accounts;
       for (const p of ['x', 'instagram', 'youtube']) {
         const a = accounts[p] || {};
         const tr = el('tr'); tr.appendChild(el('td', NAMES[p]));
         const st = el('td');
-        if (!a.connected) st.appendChild(pill('not connected'));
+        if (!o.apps[p].configured) st.appendChild(pill('app not set'));
+        else if (!a.connected) st.appendChild(pill('not connected'));
         else if (a.needs_reconnect) { st.appendChild(pill('failed')); st.appendChild(el('div', 'Reconnect needed. ' + (a.last_error || ''), 'muted')); }
         else { st.appendChild(pill('published')).textContent = 'connected'; st.appendChild(el('div', (a.username ? '@' + a.username + ' · ' : '') + 'token valid until ' + new Date(a.access_expires_at).toLocaleString(), 'muted')); }
         tr.appendChild(st);
         const td = el('td'); const b = el('button', a.connected ? 'Reconnect' : 'Connect', 'secondary'); b.type = 'button';
-        b.onclick = async () => { try { const r = await api('POST', '/oauth/' + p + '/start'); location.href = r.authorize_url; } catch (e) { alert(e.message); } };
+        b.onclick = async () => { try { const r = await api('POST', withOrg('/oauth/' + p + '/start')); location.href = r.authorize_url; } catch (e) { alert(e.message); } };
         td.appendChild(b); tr.appendChild(td); tb.appendChild(tr);
       }
     } catch (e) { const tr = el('tr'); tr.appendChild(el('td', e.message)); tb.appendChild(tr); }
@@ -152,7 +177,7 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
     if ($('when').value) body.publish_at = new Date($('when').value).toISOString();
     $('go').disabled = true;
     try {
-      const r = await api('POST', '/api/publish/v1/posts', body);
+      const r = await api('POST', withOrg('/api/publish/v1/posts'), body);
       out.appendChild(el('p', 'Accepted: ' + r.id));
       poll(r.id, 0);
     } catch (e) {
@@ -177,7 +202,7 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
 
   async function poll(id, n) {
     try {
-      const p = await api('GET', '/api/publish/v1/posts/' + encodeURIComponent(id));
+      const p = await api('GET', withOrg('/api/publish/v1/posts/' + encodeURIComponent(id)));
       const out = $('result'); out.textContent = ''; out.appendChild(el('p', 'Post ' + id)); out.appendChild(renderPost(p));
       if (p.status === 'in_progress' && n < 120) setTimeout(() => poll(id, n + 1), 5000); else loadRecent();
     } catch (e) { $('result').appendChild(el('p', e.message, 'over')); }
@@ -185,9 +210,9 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
 
   async function loadRecent() {
     const tb = $('recent'); tb.textContent = '';
-    if (!key()) return;
+    if (!key() || !org()) return;
     try {
-      const { posts } = await api('GET', '/api/publish/v1/posts?limit=10');
+      const { posts } = await api('GET', withOrg('/api/publish/v1/posts?limit=10'));
       for (const p of posts) {
         const tr = el('tr'); tr.appendChild(el('td', new Date(p.created_at).toLocaleString()));
         const s = el('td'); s.appendChild(pill(p.status)); tr.appendChild(s);
@@ -196,7 +221,7 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
     } catch (e) { const tr = el('tr'); tr.appendChild(el('td', e.message)); tb.appendChild(tr); }
   }
   $('refresh').onclick = loadRecent;
-  loadAccounts(); loadRecent();
+  loadOrgs();
 })();
 </script>
 </body></html>`;

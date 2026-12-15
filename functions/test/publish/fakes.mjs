@@ -12,6 +12,13 @@ function setPath(obj, dotted, value) {
   }
   o[keys.at(-1)] = clone(value);
 }
+function deepMerge(into, from) {
+  for (const [k, v] of Object.entries(from)) {
+    if (v && typeof v === 'object' && !Array.isArray(v) && into[k] && typeof into[k] === 'object') deepMerge(into[k], v);
+    else into[k] = clone(v);
+  }
+  return into;
+}
 const getPath = (obj, dotted) => dotted.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj);
 
 export function fakeDb() {
@@ -21,7 +28,7 @@ export function fakeDb() {
     const ref = {
       id, path,
       async get() { const d = docs.get(path); return { id, ref, exists: d !== undefined, data: () => clone(d) }; },
-      async set(data) { docs.set(path, clone(data)); },
+      async set(data, opts) { docs.set(path, opts?.merge ? deepMerge(docs.get(path) || {}, data) : clone(data)); },
       async update(patch) {
         const d = docs.get(path);
         if (!d) throw new Error(`update on missing doc ${path}`);
@@ -63,7 +70,7 @@ export function fakeDb() {
     async runTransaction(fn) {
       return fn({
         get: (ref) => ref.get(),
-        set: (ref, data) => { docs.set(ref.path, clone(data)); },
+        set: (ref, data, opts) => { docs.set(ref.path, opts?.merge ? deepMerge(docs.get(ref.path) || {}, data) : clone(data)); },
         update: (ref, patch) => { const d = docs.get(ref.path); for (const [k, v] of Object.entries(patch)) setPath(d, k, v); },
         delete: (ref) => { docs.delete(ref.path); },
       });

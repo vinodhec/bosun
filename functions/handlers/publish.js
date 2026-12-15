@@ -1,6 +1,6 @@
 /**
- * Social publishing service (first client: Erithazhal News / ETN). A client's CMS calls our API to
- * publish one news item to the client's OWN X, Instagram and YouTube accounts.
+ * Social publishing service, per organisation. An org's CMS calls our API (with one of the org's
+ * API keys) to publish one news item to the org's OWN X, Instagram and YouTube accounts.
  *
  *   publishApi          HTTP — /api/publish/**, /oauth/**, /publish-admin (Hosting rewrites)
  *   publishPostCreated  Firestore trigger — runs a new post at once
@@ -9,14 +9,14 @@
  *                       copied media of finished posts after 7 days
  *
  * Not billed, not wallet-gated: this is a separate service line, not an org agent lane. Design and
- * API: docs/ETN_PUBLISH_API.md. Code: utils/publish/*.
+ * API: docs/ETN_PUBLISH_API.md. Code: utils/publish/*. Orgs are bosun's organisations/{orgId}.
  */
 import { onRequest } from 'firebase-functions/v2/https';
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
-import { PUBLISH_SECRETS, PLATFORMS } from '../utils/publish/clients.js';
+import { PUBLISH_SECRETS, PLATFORMS } from '../utils/publish/config.js';
 import { handle } from '../utils/publish/routes.js';
 import { processPost, POSTS } from '../utils/publish/runner.js';
 import { runnerDeps, makeTokens } from '../utils/publish/service.js';
@@ -81,10 +81,10 @@ export const publishMaintenance = onSchedule(
       const t = d.data();
       if (!PLATFORMS.includes(t.platform) || !needsMaintenanceRefresh(t, now)) continue;
       try {
-        await tokens.refresh(t.clientId, t.platform, { force: true });
-        log('publish:token-refreshed', { clientId: t.clientId, platform: t.platform });
+        await tokens.refresh(t.orgId, t.platform, { force: true });
+        log('publish:token-refreshed', { orgId: t.orgId, platform: t.platform });
       } catch (e) {
-        log('publish:token-refresh-failed', { clientId: t.clientId, platform: t.platform, error: e?.message || String(e) });
+        log('publish:token-refresh-failed', { orgId: t.orgId, platform: t.platform, error: e?.message || String(e) });
       }
     }
 
@@ -93,7 +93,7 @@ export const publishMaintenance = onSchedule(
     const old = await db.collection(POSTS).where('purgeAfter', '<=', now).limit(200).get();
     for (const d of old.docs) {
       const p = d.data();
-      await bucket().deleteFiles({ prefix: `publish-media/${p.clientId}/${d.id}/` }).catch((e) => log('publish:purge-failed', { postId: d.id, error: e?.message }));
+      await bucket().deleteFiles({ prefix: `publish-media/${p.orgId}/${d.id}/` }).catch((e) => log('publish:purge-failed', { postId: d.id, error: e?.message }));
       await d.ref.update({ purgeAfter: null, mediaPurgedAt: now });
     }
   },

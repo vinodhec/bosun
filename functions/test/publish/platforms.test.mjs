@@ -45,8 +45,8 @@ test('X image post: chunked upload then a post with the media id', async () => {
   ]);
   const saved = [];
   const img = { type: 'image', contentType: 'image/jpeg', bytes: 1000, storagePath: 'p/0.jpg' };
-  const r = await X.publishX({ fetch: f, post: { text: 'செய்தி', media: [img] }, job: {}, accessToken: 'at', account: { username: 'etnnewstamil' }, open: () => opener(bytesOf(1000))(), save: async (p) => saved.push(p), sleep: noSleep });
-  assert.deepEqual(r, { platformId: '1799', url: 'https://x.com/etnnewstamil/status/1799' });
+  const r = await X.publishX({ fetch: f, post: { text: 'செய்தி', media: [img] }, job: {}, accessToken: 'at', account: { username: 'bosun_test' }, open: () => opener(bytesOf(1000))(), save: async (p) => saved.push(p), sleep: noSleep });
+  assert.deepEqual(r, { platformId: '1799', url: 'https://x.com/bosun_test/status/1799' });
   const init = JSON.parse(f.calls[0].body);
   assert.deepEqual(init, { media_type: 'image/jpeg', total_bytes: 1000, media_category: 'tweet_image' });
   assert.equal(f.calls[1].body.segment_index, '0');

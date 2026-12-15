@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeDb } from './fakes.mjs';
-import { processPost, POSTS, backoffMs, MAX_ATTEMPTS, summarize } from '../../utils/publish/runner.js';
+import { processPost, POSTS, backoffMs, MAX_ATTEMPTS, summarize, DISABLED_HOLD_MS } from '../../utils/publish/runner.js';
 import { createPost } from '../../utils/publish/service.js';
 import { validatePostRequest } from '../../utils/publish/validate.js';
 import { PlatformError } from '../../utils/publish/http.js';
@@ -16,7 +16,7 @@ async function setup(body, { publishers = {}, ensureMedia } = {}) {
   const clock = { t: T0 };
   const v = validatePostRequest({ idempotency_key: 'k1', text: 't', caption: 'c', title: 'T', description: 'D', media: [{ url: 'https://cdn.example.com/v.mp4', type: 'video' }], targets: ['x', 'instagram', 'youtube'], ...body }, T0);
   assert.equal(v.ok, true, JSON.stringify(v.errors));
-  const { id } = await createPost(db, { clientId: 'etn', post: v.post, nowMs: T0 });
+  const { id } = await createPost(db, { orgId: 'orgA', post: v.post, nowMs: T0 });
   const calls = { x: 0, instagram: 0, youtube: 0, media: 0 };
   const ok = (p) => async ({ save }) => { calls[p] += 1; await save({ platformId: `${p}-id` }); return { platformId: `${p}-id`, url: `https://${p}/1` }; };
   const deps = {
@@ -181,4 +181,22 @@ test('images: YouTube is skipped with its reason and never called', async () => 
   assert.equal(d.platforms.youtube.state, 'skipped');
   assert.equal(d.platforms.youtube.reason, 'YouTube needs a video');
   assert.equal(s.calls.youtube, 0);
+});
+
+test('a switched-off org: nothing is published or counted, the post is held and resumes when switched on', async () => {
+  const s = await setup({});
+  let enabled = false;
+  s.deps.isEnabled = async (orgId) => { assert.equal(orgId, 'orgA'); return enabled; };
+  const held = await processPost(s.id, s.deps);
+  assert.equal(held.held, true);
+  assert.deepEqual([s.calls.x, s.calls.instagram, s.calls.youtube, s.calls.media], [0, 0, 0, 0]);
+  const d = s.doc();
+  assert.equal(d.nextRunAt, T0 + DISABLED_HOLD_MS);
+  assert.equal(d.lease, null);
+  assert.match(d.heldReason, /switched off/);
+  assert.equal(d.platforms.x.attempts, 0);
+  enabled = true;
+  s.clock.t = T0 + DISABLED_HOLD_MS;
+  assert.equal((await processPost(s.id, s.deps)).status, 'succeeded');
+  assert.equal(s.doc().heldReason, null);
 });

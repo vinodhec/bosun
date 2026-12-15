@@ -4,15 +4,18 @@
  *
  * Collections (all backend-only, `allow read, write: if false` in firestore.rules):
  *   publishPosts/{id}             one publish request and its per-platform jobs
- *   publishIdempotency/{sha256}   (clientId, idempotency_key) → post id + body hash
- *   publishApiKeys/{sha256(key)}  API keys, stored hashed; { clientId, keyId, label, active }
- *   publishOauthStates/{state}    single-use OAuth state + PKCE verifier, 10-minute life
- *   publishTokens/{client}__{p}   encrypted platform tokens (utils/publish/tokens.js)
+ *   publishIdempotency/{sha256}   (orgId, idempotency_key) → post id + body hash
+ *   publishApiKeys/{sha256(key)}  API keys, stored hashed; { orgId, keyId, prefix, label, active }
+ *   publishRateLimits/{keyId}     per-key one-minute request counter
+ *   publishOauthStates/{state}    single-use OAuth state (+ org, PKCE verifier), 10-minute life
+ *   publishTokens/{orgId}__{p}    encrypted platform tokens (utils/publish/tokens.js)
+ * Every record carries the orgId of bosun's organisations/{orgId}; an org only sees its own.
  */
 import { sha256Hex, randomToken, canonicalJson, loadKey } from './crypto.js';
 import { POSTS, initialPlatforms, summarize } from './runner.js';
 import { makeTokenStore } from './tokens.js';
-import { appCredentials } from './clients.js';
+import { getAppCredentials, getOrg, isPublishEnabled, mirrorAccount } from './orgs.js';
+import { PlatformError } from './http.js';
 import { ensureMediaCopied, openFromBucket } from './media.js';
 import * as X from './x.js';
 import * as YT from './youtube.js';
@@ -35,8 +38,8 @@ export function bodyHash(post) {
  * Create the post, or return the one this idempotency key already made.
  * @returns {{ id, created: boolean, conflict?: boolean }}
  */
-export async function createPost(db, { clientId, post, nowMs }) {
-  const idemRef = db.collection(IDEMPOTENCY).doc(sha256Hex(`${clientId}:${post.idempotencyKey}`));
+export async function createPost(db, { orgId, post, nowMs }) {
+  const idemRef = db.collection(IDEMPOTENCY).doc(sha256Hex(`${orgId}:${post.idempotencyKey}`));
   const hash = bodyHash(post);
   return db.runTransaction(async (tx) => {
     const idem = await tx.get(idemRef);
@@ -48,19 +51,19 @@ export async function createPost(db, { clientId, post, nowMs }) {
     const platforms = initialPlatforms(post, nowMs);
     const s = summarize(platforms);
     tx.set(db.collection(POSTS).doc(id), {
-      clientId, ...post, thumbnail: null, bodyHash: hash,
+      orgId, ...post, thumbnail: null, bodyHash: hash,
       mediaState: post.media.length ? 'pending' : 'ready',
       platforms, ...s, lease: null, createdAt: nowMs, updatedAt: nowMs,
     });
-    tx.set(idemRef, { clientId, postId: id, bodyHash: hash, createdAt: nowMs });
+    tx.set(idemRef, { orgId, postId: id, bodyHash: hash, createdAt: nowMs });
     return { id, created: true };
   });
 }
 
 /** The post an idempotency key already made, if any: { postId, createdAt }. */
-export async function findIdempotent(db, clientId, idempotencyKey) {
+export async function findIdempotent(db, orgId, idempotencyKey) {
   if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) return null;
-  const snap = await db.collection(IDEMPOTENCY).doc(sha256Hex(`${clientId}:${idempotencyKey.trim()}`)).get();
+  const snap = await db.collection(IDEMPOTENCY).doc(sha256Hex(`${orgId}:${idempotencyKey.trim()}`)).get();
   return snap.exists ? { postId: snap.data().postId, createdAt: snap.data().createdAt } : null;
 }
 
@@ -91,6 +94,7 @@ export function toApi(id, d) {
     created_at: iso(d.createdAt),
     updated_at: iso(d.updatedAt),
     publish_at: iso(d.publishAtMs),
+    ...(d.heldReason ? { held_reason: d.heldReason } : {}),
     targets: d.targets,
     platforms,
   };
@@ -102,40 +106,83 @@ export async function getPost(db, id) {
   return snap.exists ? snap.data() : null;
 }
 
-export async function listPosts(db, clientId, limit = 20) {
-  const snap = await db.collection(POSTS).where('clientId', '==', clientId).orderBy('createdAt', 'desc').limit(limit).get();
+export async function listPosts(db, orgId, limit = 20) {
+  const snap = await db.collection(POSTS).where('orgId', '==', orgId).orderBy('createdAt', 'desc').limit(limit).get();
   return snap.docs.map((d) => toApi(d.id, d.data()));
 }
 
-// ── API keys ──────────────────────────────────────────────────────────────────────────────────
+// ── API keys (per org) ────────────────────────────────────────────────────────────────────────
+// The full key is returned once at creation; only sha256(key) is stored (as the doc id). `prefix`
+// (the first 12 characters) and `keyId` identify a key in lists without revealing it.
 
-export async function createApiKey(db, { clientId, label, nowMs }) {
-  const key = `etnpub_${randomToken(32)}`;
+export const KEY_PREFIX = 'bpub_';
+export const RATE_LIMITS = 'publishRateLimits';
+export const RATE_WINDOW_MS = 60 * 1000;
+
+export async function createApiKey(db, { orgId, label, rateLimitPerMinute = null, nowMs }) {
+  const key = `${KEY_PREFIX}${randomToken(32)}`;
   const hash = sha256Hex(key);
   const keyId = hash.slice(0, 12);
-  await db.collection(API_KEYS).doc(hash).set({ clientId, keyId, label: label || '', active: true, createdAt: nowMs });
-  return { apiKey: key, keyId };
+  const prefix = key.slice(0, 12);
+  await db.collection(API_KEYS).doc(hash).set({
+    orgId, keyId, prefix, label: label || '', active: true,
+    rateLimitPerMinute: rateLimitPerMinute || null, createdAt: nowMs, revokedAt: null,
+  });
+  return { apiKey: key, keyId, prefix };
 }
 
-export async function revokeApiKey(db, keyId, nowMs) {
-  const snap = await db.collection(API_KEYS).where('keyId', '==', keyId).limit(1).get();
-  if (snap.empty) return false;
-  await snap.docs[0].ref.update({ active: false, revokedAt: nowMs });
+const keyView = (d) => ({
+  key_id: d.keyId, prefix: d.prefix, label: d.label || '', active: !!d.active,
+  rate_limit_per_minute: d.rateLimitPerMinute || null,
+  created_at: iso(d.createdAt), revoked_at: iso(d.revokedAt),
+});
+
+/** The org's keys, newest first: prefix and metadata only, never the key or its hash. */
+export async function listApiKeys(db, orgId) {
+  const snap = await db.collection(API_KEYS).where('orgId', '==', orgId).get();
+  return snap.docs.map((d) => d.data()).sort((a, b) => b.createdAt - a.createdAt).map(keyView);
+}
+
+/** Revoke one of THIS org's keys. false if the org has no such key. */
+export async function revokeApiKey(db, orgId, keyId, nowMs) {
+  const snap = await db.collection(API_KEYS).where('keyId', '==', keyId).get();
+  const doc = snap.docs.find((d) => d.data().orgId === orgId);
+  if (!doc) return false;
+  if (doc.data().active) await doc.ref.update({ active: false, revokedAt: nowMs });
   return true;
 }
 
-export async function clientForApiKey(db, key) {
-  if (typeof key !== 'string' || !key.startsWith('etnpub_') || key.length > 200) return null;
+/** An active key → { orgId, keyId, rateLimitPerMinute }; anything else → null. */
+export async function resolveApiKey(db, key) {
+  if (typeof key !== 'string' || !key.startsWith(KEY_PREFIX) || key.length > 200) return null;
   const snap = await db.collection(API_KEYS).doc(sha256Hex(key)).get();
   if (!snap.exists || !snap.data().active) return null;
-  return snap.data().clientId;
+  const d = snap.data();
+  return { orgId: d.orgId, keyId: d.keyId, rateLimitPerMinute: d.rateLimitPerMinute || null };
+}
+
+/**
+ * Fixed one-minute window per key (publishRateLimits/{keyId}). One transaction per request.
+ * @returns {{ ok: boolean, limit: number, remaining: number, retryAfterSec: number }}
+ */
+export async function takeRateLimit(db, { keyId, limit, nowMs }) {
+  const ref = db.collection(RATE_LIMITS).doc(keyId);
+  const windowStart = nowMs - (nowMs % RATE_WINDOW_MS);
+  return db.runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    const cur = s.exists && s.data().windowStart === windowStart ? s.data().count : 0;
+    const retryAfterSec = Math.max(1, Math.ceil((windowStart + RATE_WINDOW_MS - nowMs) / 1000));
+    if (cur >= limit) return { ok: false, limit, remaining: 0, retryAfterSec };
+    tx.set(ref, { keyId, windowStart, count: cur + 1 });
+    return { ok: true, limit, remaining: limit - cur - 1, retryAfterSec };
+  });
 }
 
 // ── OAuth state ───────────────────────────────────────────────────────────────────────────────
 
-export async function saveOauthState(db, { clientId, platform, codeVerifier, nowMs }) {
+export async function saveOauthState(db, { orgId, platform, codeVerifier, nowMs }) {
   const state = randomToken(32);
-  await db.collection(OAUTH_STATES).doc(state).set({ clientId, platform, codeVerifier: codeVerifier || null, createdAt: nowMs, expiresAt: nowMs + OAUTH_STATE_TTL_MS });
+  await db.collection(OAUTH_STATES).doc(state).set({ orgId, platform, codeVerifier: codeVerifier || null, createdAt: nowMs, expiresAt: nowMs + OAUTH_STATE_TTL_MS });
   return state;
 }
 
@@ -154,21 +201,29 @@ export async function consumeOauthState(db, state, nowMs) {
 
 // ── wiring ────────────────────────────────────────────────────────────────────────────────────
 
-export function makeRefreshers({ fetch, env }) {
-  const creds = (clientId, p) => {
-    const c = appCredentials(clientId, p, env);
-    if (!c) throw new Error(`${p} app credentials are not configured for client ${clientId}`);
-    return c;
-  };
+/** The org's app credentials for a platform, or a NOT_CONFIGURED error. */
+export async function requireAppCredentials(db, key, orgId, platform) {
+  const c = await getAppCredentials(db, key, orgId, platform);
+  if (!c) throw new PlatformError(`${platform} app credentials are not configured for this organisation`, { code: 'NOT_CONFIGURED' });
+  return c;
+}
+
+export function makeRefreshers({ db, fetch, key }) {
+  const creds = (orgId, p) => requireAppCredentials(db, key, orgId, p);
   return {
-    x: ({ clientId, refreshToken }) => { const c = creds(clientId, 'x'); return X.refreshToken({ fetch, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken }); },
-    youtube: ({ clientId, refreshToken }) => { const c = creds(clientId, 'youtube'); return YT.refreshToken({ fetch, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken }); },
+    x: async ({ orgId, refreshToken }) => { const c = await creds(orgId, 'x'); return X.refreshToken({ fetch, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken }); },
+    youtube: async ({ orgId, refreshToken }) => { const c = await creds(orgId, 'youtube'); return YT.refreshToken({ fetch, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken }); },
     instagram: ({ accessToken }) => IG.refreshToken({ fetch, accessToken }),
   };
 }
 
-export function makeTokens({ db, fetch, env, now }) {
-  return makeTokenStore({ db, key: loadKey(env.PUBLISH_TOKEN_KEY), refreshers: makeRefreshers({ fetch, env }), now });
+export function makeTokens({ db, fetch, env, now = Date.now }) {
+  const key = loadKey(env.PUBLISH_TOKEN_KEY);
+  return makeTokenStore({
+    db, key, now,
+    refreshers: makeRefreshers({ db, fetch, key }),
+    onStatus: (orgId, platform, st) => mirrorAccount(db, orgId, platform, st, now()),
+  });
 }
 
 /** Everything processPost needs, for production. */
@@ -179,5 +234,6 @@ export function runnerDeps({ db, bucket, fetch, env, now = Date.now, log }) {
     publishers: PUBLISHERS,
     ensureMedia: (post) => ensureMediaCopied({ fetch, bucket, post }),
     open: openFromBucket(bucket),
+    isEnabled: async (orgId) => isPublishEnabled(await getOrg(db, orgId)),
   };
 }

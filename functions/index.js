@@ -213,8 +213,9 @@ export { openConsoleSession, consoleHook, listMyConsoleSessions } from './handle
 // next pass. Not billed. Billing for the service is the ops_watch_day line through usageMeter.
 export { opsAlertHook } from './handlers/opsAlertHook.js';
 
-// Social publishing service (first client: Erithazhal News). A client's CMS publishes a news item to
-// its own X / Instagram / YouTube through /api/publish/v1 (API key); the operator connects the
-// accounts via /oauth/{x,youtube,instagram}/start and uses /publish-admin. Tokens are encrypted at
-// rest; posts run on create, the worker handles publish_at + retries. docs/ETN_PUBLISH_API.md.
+// Social publishing service, scoped to organisations. An org's CMS publishes a news item to the
+// org's own X / Instagram / YouTube through /api/publish/v1 (the org's API key, rate-limited, per-org
+// on/off switch); the operator sets the org's apps, connects its accounts via
+// /oauth/{x,youtube,instagram}/start?org_id= and uses /publish-admin. Tokens and app secrets are
+// encrypted at rest; posts run on create, the worker handles publish_at + retries. docs/ETN_PUBLISH_API.md.
 export { publishApi, publishPostCreated, publishWorker, publishMaintenance } from './handlers/publish.js';

@@ -22,6 +22,7 @@ export const MAX_ATTEMPTS = 5;
 export const MAX_WAITS = 30; // Instagram "still processing" re-checks, one a minute
 export const LEASE_MS = 9 * 60 * 1000;
 export const MEDIA_RETENTION_MS = 7 * 24 * 3600 * 1000; // copied media kept this long after a post is done
+export const DISABLED_HOLD_MS = 5 * 60 * 1000; // re-check a switched-off org's queued posts this often
 export const TERMINAL = ['published', 'scheduled', 'failed', 'skipped'];
 const RUNNABLE = ['queued', 'waiting', 'retrying', 'processing'];
 
@@ -87,7 +88,10 @@ function failAllPending(post, nowMs, err) {
 
 /**
  * @param {string} postId
- * @param {object} deps { db, now, tokens, publishers, ensureMedia, open, fetch, sleep, leaseMs, log }
+ * @param {object} deps { db, now, tokens, publishers, ensureMedia, open, fetch, sleep, leaseMs, log,
+ *                        isEnabled(orgId) }
+ * When the org's publishing switch is off, nothing is published and nothing is counted as an
+ * attempt: the post is held (nextRunAt pushed DISABLED_HOLD_MS) and resumes when it is turned on.
  */
 export async function processPost(postId, deps) {
   const { db, tokens, publishers, ensureMedia, open, fetch, sleep } = deps;
@@ -99,6 +103,13 @@ export async function processPost(postId, deps) {
 
   try {
     let post = { id: postId, ...(await ref.get()).data() };
+    if (deps.isEnabled && !(await deps.isEnabled(post.orgId))) {
+      const nextRunAt = now() + DISABLED_HOLD_MS;
+      await ref.update({ lease: null, nextRunAt, heldReason: 'publishing is switched off for this organisation', updatedAt: now() });
+      log('publish:post-held', { postId, orgId: post.orgId });
+      return { claimed: true, held: true, done: false, status: post.status, nextRunAt };
+    }
+    if (post.heldReason) await ref.update({ heldReason: null });
     const due = (j) => RUNNABLE.includes(j.state) && (j.nextAttemptAt || j.dueAt || 0) <= now();
     const duePlatforms = Object.keys(post.platforms).filter((p) => due(post.platforms[p]));
 
@@ -134,7 +145,7 @@ export async function processPost(postId, deps) {
       }
       await save({ state: 'processing', startedAt: now(), nextAttemptAt: null });
       try {
-        const { accessToken, account } = await tokens.get(post.clientId, p);
+        const { accessToken, account } = await tokens.get(post.orgId, p);
         const r = await publishers[p]({ fetch, post, job, accessToken, account, open, save, sleep });
         await save({
           state: r.state || 'published', platformId: r.platformId, url: r.url || null, warning: r.warning || null,
