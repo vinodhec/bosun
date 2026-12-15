@@ -35,6 +35,12 @@ service firebase.storage {
       allow read, write: if false;
     }
 
+    // publish-media/{clientId}/{postId}/... — media copied for the social publishing service
+    // (utils/publish/media.js). Admin SDK writes; Instagram fetches it via a download-token URL.
+    match /publish-media/{allPaths=**} {
+      allow read, write: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

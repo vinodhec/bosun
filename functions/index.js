@@ -212,3 +212,9 @@ export { openConsoleSession, consoleHook, listMyConsoleSessions } from './handle
 // opsAlerts row + a Telegram line; the customer's ops-host runner (mv-guard) picks the row up on its
 // next pass. Not billed. Billing for the service is the ops_watch_day line through usageMeter.
 export { opsAlertHook } from './handlers/opsAlertHook.js';
+
+// Social publishing service (first client: Erithazhal News). A client's CMS publishes a news item to
+// its own X / Instagram / YouTube through /api/publish/v1 (API key); the operator connects the
+// accounts via /oauth/{x,youtube,instagram}/start and uses /publish-admin. Tokens are encrypted at
+// rest; posts run on create, the worker handles publish_at + retries. docs/ETN_PUBLISH_API.md.
+export { publishApi, publishPostCreated, publishWorker, publishMaintenance } from './handlers/publish.js';

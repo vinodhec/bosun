@@ -54,8 +54,8 @@ custom claim set by the operator; that claim gates org + transaction reads in th
 shared/         Canonical billing + currency. The only place pricing/markup/floors live.
 src/            Vite SPA — pages/, components/, hooks/, firebase/ (clients), utils/
 functions/      Cloud Functions (gen2, nodejs22, region asia-south1)
-  handlers/     One file per callable group (createTask, classifyTask, customerTasks, featureTasks, admin, adminGithub, adminFigma, pollSessions, ensureUser, autoTopUp)
-  utils/        Server-side helpers (billing, claudeAgent, vault, github, secrets, routeModel, finalize, classify, agentResult, featurePlan, featureRun, sessionView, figma, walletCredit, autoTopUp)
+  handlers/     One file per callable group (createTask, classifyTask, customerTasks, featureTasks, admin, adminGithub, adminFigma, pollSessions, ensureUser, autoTopUp, publish)
+  utils/        Server-side helpers (billing, claudeAgent, vault, github, secrets, routeModel, finalize, classify, agentResult, featurePlan, featureRun, sessionView, figma, walletCredit, autoTopUp, publish/)
   scripts/      Standalone Managed-Agents E2E scripts (no Firebase) — see scripts/README.md
   shared/       GENERATED at predeploy from /shared (gitignored)
 scripts/sync-shared.sh   Copies /shared → /functions/shared. Runs before deploy AND emulate.
@@ -630,6 +630,27 @@ clip is a camera move over the real cover photo, and text-to-video is not used.
 - **Platform side**: `web/src/lib/assistantReel.ts` (client), `make_reel` in `assistantTools.ts`
   (`listingPhotos` in the mappers), `/api/assistant/reel/route.ts`, and the `ReelCard` in
   `AssistantWidget.tsx` (poll → play → Share on WhatsApp / Download, "Made with Ask MaadiVeedu").
+
+## Social publishing service (ETN; not an org lane)
+
+A separate service line: a client's CMS (first client: Erithazhal News, `etn`, integrated by
+OrcaTek) publishes a news item to the client's OWN X / Instagram / YouTube via
+`POST /api/publish/v1/posts` (API key in `X-API-Key`, stored hashed in `publishApiKeys`). Not billed,
+not wallet-gated, no Firebase Auth. Client-facing spec: `docs/ETN_PUBLISH_API.md`.
+
+- **Functions** (`handlers/publish.js`): `publishApi` (HTTP; Hosting rewrites `/api/publish/**`,
+  `/oauth/**`, `/publish-admin` to it — keep those rewrites ABOVE the SPA `**`), `publishPostCreated`
+  (runs a new post), `publishWorker` (every minute: `publish_at`, retries, Instagram processing),
+  `publishMaintenance` (daily token refresh, media purge). Logic in `utils/publish/*`; `routes.js`
+  and `runner.js` take injected db/fetch/clock so `functions/test/publish` runs with no network
+  (`cd functions && npm test`, node:test).
+- **Tokens** are AES-256-GCM encrypted (`PUBLISH_TOKEN_KEY`, AAD `client/platform`) in
+  `publishTokens/{client}__{platform}`; X rotates refresh tokens, so refresh is single-flight via a
+  lock on that doc. App credentials are per client: secrets `<PREFIX>_<PLATFORM>_CLIENT_ID/_SECRET`.
+- **Per-platform isolation**: each platform's job lives at `publishPosts/{id}.platforms.<p>`; progress
+  ids (video id, IG container, post id) are saved as they happen so a retry never re-posts.
+- Media is copied once to `publish-media/{client}/{postId}/` (download-token URL for Instagram,
+  streamed bytes for X/YouTube); URLs are SSRF-checked (https, no private hosts, redirects re-checked).
 
 ## Frontend conventions
 

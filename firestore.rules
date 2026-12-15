@@ -177,6 +177,25 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Social publishing service (handlers/publish.js): posts, idempotency keys, hashed API keys,
+    // one-time OAuth states and ENCRYPTED platform tokens. Backend-only; clients reach posts through
+    // the API-key HTTP endpoint, never Firestore.
+    match /publishPosts/{id} {
+      allow read, write: if false;
+    }
+    match /publishIdempotency/{id} {
+      allow read, write: if false;
+    }
+    match /publishApiKeys/{id} {
+      allow read, write: if false;
+    }
+    match /publishOauthStates/{id} {
+      allow read, write: if false;
+    }
+    match /publishTokens/{id} {
+      allow read, write: if false;
+    }
+
     // Default deny everything else.
     match /{document=**} {
       allow read, write: if false;
