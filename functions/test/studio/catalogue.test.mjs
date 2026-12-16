@@ -37,7 +37,11 @@ test('absent fields use the org defaults; "male"/"female" use the org picks', ()
   assert.equal(r.background.number, 2);
   assert.equal(C.resolveSelection({ voice: 'male' }, { studio: ETN, assets: ASSETS }).voice.name, 'Charon');
   const fresh = C.resolveSelection({}, { studio: {}, assets: [] });
-  assert.deepEqual([fresh.voice.number, fresh.music.number, fresh.background.number], [1, C.BUILTIN_MUSIC_DEFAULT, 1]);
+  assert.deepEqual([fresh.voice.number, fresh.music.number, fresh.background.number], [1, 2, 2]);
+  const brk = C.resolveSelection({}, { studio: {}, assets: [], breaking: true });
+  assert.deepEqual([brk.music.number, brk.background.number], [1, 1]);
+  const etnBrk = C.resolveSelection({}, { studio: { ...ETN, music: { default: 50, breakingDefault: 51 } }, assets: ASSETS, breaking: true });
+  assert.equal(etnBrk.music.number, 51);
 });
 
 test('numbers (also as strings), "none" music, and ElevenLabs voices resolve', () => {

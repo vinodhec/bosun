@@ -11,7 +11,8 @@
  *   publishTokens/{orgId}__{p}    encrypted platform tokens (utils/publish/tokens.js)
  * Every record carries the orgId of bosun's organisations/{orgId}; an org only sees its own.
  */
-import { sha256Hex, randomToken, canonicalJson, loadKey } from './crypto.js';
+import { sha256Hex, randomToken, canonicalJson, loadKey, pkcePair } from './crypto.js';
+import { redirectUri } from './config.js';
 import { POSTS, initialPlatforms, summarize } from './runner.js';
 import { makeTokenStore } from './tokens.js';
 import { getAppCredentials, getOrg, isPublishEnabled, mirrorAccount } from './orgs.js';
@@ -123,7 +124,12 @@ export const KEY_PREFIX = 'bpub_';
 export const RATE_LIMITS = 'publishRateLimits';
 export const RATE_WINDOW_MS = 60 * 1000;
 
-export async function createApiKey(db, { orgId, label, rateLimitPerMinute = null, nowMs }) {
+/**
+ * One key covers the org's whole customer API: publishing (/api/publish/v1/**) and the Studio API
+ * (/api/v1/** - shots, catalogue). Keys made before the Studio keep working unchanged; the `bpub_`
+ * prefix is kept so a key in a customer's env never has to be swapped.
+ */
+export async function createApiKey(db, { orgId, label, rateLimitPerMinute = null, nowMs, createdBy = null }) {
   const key = `${KEY_PREFIX}${randomToken(32)}`;
   const hash = sha256Hex(key);
   const keyId = hash.slice(0, 12);
@@ -131,6 +137,7 @@ export async function createApiKey(db, { orgId, label, rateLimitPerMinute = null
   await db.collection(API_KEYS).doc(hash).set({
     orgId, keyId, prefix, label: label || '', active: true,
     rateLimitPerMinute: rateLimitPerMinute || null, createdAt: nowMs, revokedAt: null,
+    ...(createdBy ? { createdBy } : {}),
   });
   return { apiKey: key, keyId, prefix };
 }
@@ -138,7 +145,7 @@ export async function createApiKey(db, { orgId, label, rateLimitPerMinute = null
 const keyView = (d) => ({
   key_id: d.keyId, prefix: d.prefix, label: d.label || '', active: !!d.active,
   rate_limit_per_minute: d.rateLimitPerMinute || null,
-  created_at: iso(d.createdAt), revoked_at: iso(d.revokedAt),
+  created_at: iso(d.createdAt), revoked_at: iso(d.revokedAt), last_used_at: iso(d.lastUsedAt ?? null),
 });
 
 /** The org's keys, newest first: prefix and metadata only, never the key or its hash. */
@@ -157,11 +164,15 @@ export async function revokeApiKey(db, orgId, keyId, nowMs) {
 }
 
 /** An active key → { orgId, keyId, rateLimitPerMinute }; anything else → null. */
-export async function resolveApiKey(db, key) {
+export const LAST_USED_EVERY_MS = 10 * 60 * 1000;
+export async function resolveApiKey(db, key, nowMs = Date.now()) {
   if (typeof key !== 'string' || !key.startsWith(KEY_PREFIX) || key.length > 200) return null;
-  const snap = await db.collection(API_KEYS).doc(sha256Hex(key)).get();
+  const ref = db.collection(API_KEYS).doc(sha256Hex(key));
+  const snap = await ref.get();
   if (!snap.exists || !snap.data().active) return null;
   const d = snap.data();
+  // "Last used" for the Studio's key list; at most one write per key per 10 minutes.
+  if (!(d.lastUsedAt > nowMs - LAST_USED_EVERY_MS)) await ref.update({ lastUsedAt: nowMs }).catch(() => {});
   return { orgId: d.orgId, keyId: d.keyId, rateLimitPerMinute: d.rateLimitPerMinute || null };
 }
 
@@ -201,6 +212,23 @@ export async function consumeOauthState(db, state, nowMs) {
     const d = s.data();
     return d.expiresAt > nowMs ? d : null;
   });
+}
+
+/**
+ * The platform's consent URL for this org's OWN app (credentials it entered), with a fresh
+ * single-use state. Used by the operator route (/oauth/{p}/start) and the Studio's Connect button.
+ * Throws NOT_CONFIGURED when the org has not entered its app credentials yet.
+ */
+export async function authorizeUrlFor({ db, key, env, nowMs }, orgId, platform) {
+  const creds = await requireAppCredentials(db, key, orgId, platform);
+  const redirect = redirectUri(platform, env);
+  if (platform === 'x') {
+    const { verifier, challenge } = pkcePair();
+    const state = await saveOauthState(db, { orgId, platform, codeVerifier: verifier, nowMs });
+    return X.authorizeUrl({ clientId: creds.clientId, redirectUri: redirect, state, codeChallenge: challenge });
+  }
+  const state = await saveOauthState(db, { orgId, platform, nowMs });
+  return (platform === 'youtube' ? YT : IG).authorizeUrl({ clientId: creds.clientId, redirectUri: redirect, state });
 }
 
 // ── wiring ────────────────────────────────────────────────────────────────────────────────────

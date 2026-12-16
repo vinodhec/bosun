@@ -23,12 +23,12 @@
  *   GET  /oauth/{x|youtube|instagram}/callback                 the platforms redirect here
  *   GET  /publish-admin                                        the internal upload screen
  */
-import { safeEqual, pkcePair, loadKey } from './crypto.js';
+import { safeEqual, loadKey } from './crypto.js';
 import { PLATFORMS, PLATFORM_NAMES as NAMES, redirectUri, defaultRateLimit } from './config.js';
 import { validatePostRequest } from './validate.js';
 import {
   createPost, toApi, getPost, listPosts, createApiKey, listApiKeys, revokeApiKey, resolveApiKey,
-  takeRateLimit, saveOauthState, consumeOauthState, makeTokens, findIdempotent,
+  takeRateLimit, consumeOauthState, makeTokens, findIdempotent, authorizeUrlFor,
 } from './service.js';
 import {
   getOrg, isPublishEnabled, publishSummary, listOrgs, setPublishSettings, setAppCredentials,
@@ -69,7 +69,7 @@ function isAdmin(req, ctx) {
 async function authOrg(req, res, ctx) {
   const apiKey = header(req, 'X-API-Key');
   if (apiKey) {
-    const k = await resolveApiKey(ctx.db, apiKey);
+    const k = await resolveApiKey(ctx.db, apiKey, ctx.now());
     const org = k && await getOrg(ctx.db, k.orgId);
     if (!org) { fail(res, 401, 'UNAUTHORIZED', 'Missing or invalid API key. Send it in the X-API-Key header.'); return null; }
     const limit = k.rateLimitPerMinute || org.publish.rateLimitPerMinute || defaultRateLimit(ctx.env);
@@ -151,19 +151,12 @@ async function oauthStart(req, res, ctx, platform) {
   if (!isAdmin(req, ctx)) return fail(res, 401, 'UNAUTHORIZED', 'Admin key required (X-Admin-Key header).');
   const org = await getOrg(ctx.db, String(req.query?.org_id || req.body?.org_id || ''));
   if (!org) return fail(res, 400, 'UNKNOWN_ORG', 'Pass the org_id of an existing organisation.');
-  const creds = await getAppCredentials(ctx.db, cryptoKey(ctx), org.id, platform);
-  if (!creds) {
-    return fail(res, 409, 'APP_NOT_CONFIGURED', `${NAMES[platform]} app credentials are not set for ${org.name}. PUT them to /api/publish/v1/admin/orgs/${org.id}/apps/${platform} first.`);
-  }
-  const redirect = redirectUri(platform, ctx.env);
   let url;
-  if (platform === 'x') {
-    const { verifier, challenge } = pkcePair();
-    const state = await saveOauthState(ctx.db, { orgId: org.id, platform, codeVerifier: verifier, nowMs: ctx.now() });
-    url = X.authorizeUrl({ clientId: creds.clientId, redirectUri: redirect, state, codeChallenge: challenge });
-  } else {
-    const state = await saveOauthState(ctx.db, { orgId: org.id, platform, nowMs: ctx.now() });
-    url = (platform === 'youtube' ? YT : IG).authorizeUrl({ clientId: creds.clientId, redirectUri: redirect, state });
+  try {
+    url = await authorizeUrlFor({ db: ctx.db, key: cryptoKey(ctx), env: ctx.env, nowMs: ctx.now() }, org.id, platform);
+  } catch (e) {
+    if (e?.code !== 'NOT_CONFIGURED') throw e;
+    return fail(res, 409, 'APP_NOT_CONFIGURED', `${NAMES[platform]} app credentials are not set for ${org.name}. PUT them to /api/publish/v1/admin/orgs/${org.id}/apps/${platform} first.`);
   }
   return sendJson(res, 200, { org_id: org.id, platform, authorize_url: url, expires_in: 600 });
 }

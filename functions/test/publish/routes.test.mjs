@@ -192,7 +192,7 @@ test('API keys: listed by prefix only, revoked keys stop working at once', async
   assert.ok(!JSON.stringify([...db.docs.values()]).includes(k1.api_key), 'only the hash is stored');
   const list = await call(ctx, { method: 'GET', path: '/api/publish/v1/admin/orgs/orgA/api-keys', headers: A });
   assert.equal(list.body.api_keys.length, 2);
-  assert.deepEqual(Object.keys(list.body.api_keys[0]).sort(), ['active', 'created_at', 'key_id', 'label', 'prefix', 'rate_limit_per_minute', 'revoked_at']);
+  assert.deepEqual(Object.keys(list.body.api_keys[0]).sort(), ['active', 'created_at', 'key_id', 'label', 'last_used_at', 'prefix', 'rate_limit_per_minute', 'revoked_at']);
   assert.ok(!JSON.stringify(list.body).includes(k1.api_key) && !JSON.stringify(list.body).includes(k2.api_key));
   assert.deepEqual(list.body.api_keys.map((k) => k.prefix).sort(), [k1.prefix, k2.prefix].sort());
   assert.equal((await call(ctx, { method: 'GET', path: '/api/publish/v1/admin/orgs/orgB/api-keys', headers: A })).body.api_keys.length, 0);

@@ -71,7 +71,9 @@ export const BUILTIN_MUSIC = [
   { number: 3, name: 'Serious · slow, low', file: 'm3.mp3', durationSec: 20.6, builtin: true },
   { number: 4, name: 'Positive · light, upbeat', file: 'm4.mp3', durationSec: 22.2, builtin: true },
 ].map((m) => ({ ...m, url: `/studio/music/${m.file}` }));
+/** Unset defaults: a news shot gets the calm bed, a breaking-news shot the fast pulse. */
 export const BUILTIN_MUSIC_DEFAULT = 2;
+export const BUILTIN_MUSIC_BREAKING_DEFAULT = 1;
 
 /**
  * Built-in backgrounds: drawn frames. `palette` drives the shot frame, the thumbnail title band and
@@ -83,10 +85,12 @@ export const PALETTES = {
   charcoal: { top: '#16181d', bottom: '#2a2e36', accent: '#3a3f4a', dark: '#111318', gold: '#e8c46a', yellow: '#ffe27a', ticker: '#0d0f12' },
 };
 export const BUILTIN_BACKGROUNDS = [
-  { number: 1, name: 'Navy news frame', palette: 'navy', breaking: false, builtin: true },
-  { number: 2, name: 'Red breaking-news frame', palette: 'red', breaking: true, builtin: true },
-  { number: 3, name: 'Charcoal frame', palette: 'charcoal', breaking: false, builtin: true },
+  { number: 1, name: 'Breaking', palette: 'red', breaking: true, builtin: true },
+  { number: 2, name: 'News', palette: 'navy', breaking: false, builtin: true },
+  { number: 3, name: 'Charcoal', palette: 'charcoal', breaking: false, builtin: true },
 ];
+export const BUILTIN_BACKGROUND_DEFAULT = 2;
+export const BUILTIN_BACKGROUND_BREAKING_DEFAULT = 1;
 
 /** A voice by number (3 or "3") or name ("Leda"); null when there is none. */
 export const findVoice = (v) => {
@@ -115,17 +119,27 @@ export function backgroundList(assets) {
   return [...BUILTIN_BACKGROUNDS, ...live(assets, 'background')].sort((a, b) => a.number - b.number);
 }
 
-/** The org's default music number, or null for "no music". Unset → BUILTIN_MUSIC_DEFAULT. */
-export function defaultMusicNumber(studio, assets) {
-  const d = studio?.music?.default;
-  if (d === null || d === 'none') return null;
-  if (Number.isInteger(d) && musicList(assets).some((m) => m.number === d)) return d;
-  return BUILTIN_MUSIC_DEFAULT;
+/**
+ * The org's default music number, or null for "no music". Two defaults: `default` (news) and
+ * `breakingDefault` (a breaking-news shot); a breaking shot without its own falls back to the
+ * news default only if the org set one, else to the built-in fast pulse.
+ */
+export function defaultMusicNumber(studio, assets, { breaking = false } = {}) {
+  const m = studio?.music || {};
+  const pick = (d) => (d === null || d === 'none' ? null : Number.isInteger(d) && musicList(assets).some((x) => x.number === d) ? d : undefined);
+  if (breaking) {
+    const b = pick(m.breakingDefault);
+    if (b !== undefined) return b;
+    return BUILTIN_MUSIC_BREAKING_DEFAULT;
+  }
+  const d = pick(m.default);
+  return d !== undefined ? d : BUILTIN_MUSIC_DEFAULT;
 }
-export function defaultBackgroundNumber(studio, assets) {
-  const d = studio?.background?.default;
-  if (Number.isInteger(d) && backgroundList(assets).some((m) => m.number === d)) return d;
-  return BUILTIN_BACKGROUNDS[0].number;
+export function defaultBackgroundNumber(studio, assets, { breaking = false } = {}) {
+  const b = studio?.background || {};
+  const ok = (d) => Number.isInteger(d) && backgroundList(assets).some((x) => x.number === d);
+  if (breaking) return ok(b.breakingDefault) ? b.breakingDefault : BUILTIN_BACKGROUND_BREAKING_DEFAULT;
+  return ok(b.default) ? b.default : BUILTIN_BACKGROUND_DEFAULT;
 }
 
 /** A number sent as 3 or "3". Anything else → NaN. */
@@ -144,7 +158,7 @@ function asNumber(v) {
  * @returns {{ ok: true, voice?, music?, background? } | { ok: false, errors: {field, message}[] }}
  *   voice = { number, name, gender, engine, voiceId }, music = null | catalogue item, background = catalogue item.
  */
-export function resolveSelection(body, { studio, assets, fields = ['voice', 'music', 'background'] } = {}) {
+export function resolveSelection(body, { studio, assets, fields = ['voice', 'music', 'background'], breaking = false } = {}) {
   const errors = [];
   const out = {};
   const b = body || {};
@@ -165,7 +179,7 @@ export function resolveSelection(body, { studio, assets, fields = ['voice', 'mus
     const raw = b.music;
     const list = musicList(assets);
     if (raw == null || raw === '' || raw === 'default') {
-      const n = defaultMusicNumber(studio, assets);
+      const n = defaultMusicNumber(studio, assets, { breaking });
       out.music = n == null ? null : list.find((m) => m.number === n);
     } else if (raw === 'none' || raw === false) out.music = null;
     else {
@@ -179,7 +193,7 @@ export function resolveSelection(body, { studio, assets, fields = ['voice', 'mus
     const raw = b.background;
     const list = backgroundList(assets);
     if (raw == null || raw === '' || raw === 'default') {
-      const n = defaultBackgroundNumber(studio, assets);
+      const n = defaultBackgroundNumber(studio, assets, { breaking });
       out.background = list.find((m) => m.number === n);
     } else {
       const n = asNumber(raw);
@@ -219,7 +233,9 @@ export function nextNumber({ counter, assets, kind, wanted = null }) {
 export function catalogueView({ studio, assets }) {
   const d = voiceDefaults(studio);
   const dm = defaultMusicNumber(studio, assets);
+  const dmb = defaultMusicNumber(studio, assets, { breaking: true });
   const db = defaultBackgroundNumber(studio, assets);
+  const dbb = defaultBackgroundNumber(studio, assets, { breaking: true });
   return {
     voices: VOICES.map((v) => ({
       number: v.number, name: v.name, gender: v.gender, tone: v.tone, engine: v.engine, sample_url: v.sample,
@@ -228,13 +244,15 @@ export function catalogueView({ studio, assets }) {
     voice_defaults: { male: d.male, female: d.female, default: d.default },
     music: musicList(assets).map((m) => ({
       number: m.number, name: m.name, builtin: !!m.builtin, duration_sec: m.durationSec ?? null,
-      url: m.url || null, default: m.number === dm,
+      url: m.url || null, default: m.number === dm, breaking_default: m.number === dmb,
     })),
     music_default: dm,
+    music_breaking_default: dmb,
     backgrounds: backgroundList(assets).map((b) => ({
       number: b.number, name: b.name, builtin: !!b.builtin, palette: b.palette || 'navy',
-      url: b.url || null, default: b.number === db,
+      url: b.url || null, default: b.number === db, breaking_default: b.number === dbb,
     })),
     background_default: db,
+    background_breaking_default: dbb,
   };
 }
