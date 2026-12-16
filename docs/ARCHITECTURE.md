@@ -218,6 +218,13 @@ stateDiagram-v2
 | `sites` | `uid` | `repoFullName`, `installationId` | `githubCallback` |
 | `tasks` | auto | `orgId`, `userId`, `prompt`, `complexity`, `kind`, `status`, `billed`, `finalCharge`, `prUrl`, `filesChanged` | Functions only |
 | `transactions` | auto | `orgId`, `type` (credit/debit), `amount`, `taskId` / `by` | Functions only |
+| `organisations.features` / `.studio` | (on the org doc) | per-org feature switches; Studio defaults, number counters, brand | `adminSetOrgFeature`, `studio` callable, seed script |
+| `studioAssets` | auto | `orgId`, `kind` (music/background), `number`, `storagePath` | `studio` callable |
+| `mediaItems` | `{type}_{id}` | `orgId`, `kind` (shot/reel), url, voice, `chargedPaise` | reel and shot workers |
+| `shotJobs` | `sht_…` | `orgId`, `status`, headline, voice/music/background, video url | customer API + `processShotJob` |
+| `studioActivity` / `adminAudit` | auto | org activity log / operator audit | Functions only |
+
+Studio, feature switches, roles and the news-video API: `docs/CUSTOMER_STUDIO.md`, `docs/CUSTOMER_API.md`.
 
 Credits are **per-organisation**, seeded by the operator. A user is scoped to one org
 via an `orgId` custom claim (set when the operator assigns them), which gates org +

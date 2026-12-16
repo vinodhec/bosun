@@ -662,6 +662,35 @@ org (Admin panel), our TEST org via `functions/scripts/publish-onboard.mjs --cre
 - Media is copied once to `publish-media/{orgId}/{postId}/` (download-token URL for Instagram,
   streamed bytes for X/YouTube); URLs are SSRF-checked (https, no private hosts, redirects re-checked).
 
+## Customer Studio (org features, roles, numbered catalogue, news videos)
+
+`/studio` is one org-scoped page for any customer org; design and operator notes in
+`docs/CUSTOMER_STUDIO.md`, the customer API (news videos, catalogue) in `docs/CUSTOMER_API.md`. No
+customer is named in code: per-org data lives in `organisations/{orgId}` (`features`, `studio`) and
+`scripts/studio-seeds/*.json`.
+
+- **Feature switches**: `functions/utils/features.js` is the ONLY registry (one row per feature, with
+  its new-org default and its rule for orgs created before the switches). Enforce a new feature in the
+  backend with `featureOn(org, key)` (403 `FEATURE_DISABLED` / callable `permission-denied`); the page
+  only hides tabs. Operators switch live (`adminSetOrgFeature`, audited in `adminAudit`).
+- **Roles**: `users/{uid}.orgRoles.{orgId}` owner/admin, else member; set only by operators
+  (`adminSetUserOrgRole`). Anything that touches access, secrets, defaults, deletes or billing is
+  `manage: true` in `utils/studio/actions.js`.
+- **One callable** `studio` with an `action`; every check (membership, switches, role, billing
+  visibility) is in `memberContext` + the `ACTIONS` table. Secrets are write-only; an access key or a
+  rotated signing secret is returned once. Members READ `mediaItems`, `studioAssets`, `shotJobs`,
+  `studioActivity` of their org in the rules; all writes are Admin SDK.
+- **Numbers** for voices, music and backgrounds are stable and never reused (`catalogue.js`; per-org
+  counters only grow). Voices 2, 3, 6, 7 are ElevenLabs (`ELEVENLABS_API_KEY`, bound only to
+  `processShotJob`); reels fall back to voice 1.
+- **News videos** (`POST /api/v1/shots`, same `X-API-Key` as publishing; Hosting rewrite `/api/v1/**`
+  → `publishApi`): `shotJobs/{id}` → `processShotJob` (Firestore trigger, 2 vCPU / 4 GiB) →
+  `shotRender.js` (canvas frames + ffmpeg, a port of the ETN prototype) → Storage `shots/{orgId}/` →
+  meter `news_shot` (cost-plus, `shotChargePaise` in `shared/billing.js`) → media library → optional
+  publishing post. A failed video bills nothing.
+- **Media library** `mediaItems/{type_id}` is written by the reel and shot workers; older reels via
+  `scripts/studio-backfill-media.mjs`.
+
 ## Frontend conventions
 
 - Vite aliases: `@` → `src/`, `@shared` → `shared/`. Use them in imports.

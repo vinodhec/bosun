@@ -1,0 +1,166 @@
+# Customer Studio (org dashboard, feature switches, roles, numbered catalogue)
+
+One org-scoped page, `/studio`, for the members of any customer organisation. Nothing in code names a
+customer: everything specific to Orcatek/ETN or MaadiVeedu is per-org data (feature switches, voice
+and music defaults, brand), set by an operator or the seed script. The customer API that goes with it
+is `docs/CUSTOMER_API.md`.
+
+## 1. Pieces
+
+| Piece | Where |
+|---|---|
+| Page | `src/pages/Studio.jsx` (`/studio`); org switcher in `src/components/Navbar.jsx` (every page) |
+| Backend | one callable `studio` (`functions/handlers/studio.js`) with an `action`; all checks and logic in `functions/utils/studio/actions.js` |
+| Feature registry | `functions/utils/features.js` (the only place a feature is declared) |
+| Roles | `functions/utils/studio/access.js` |
+| Operator switches | `adminSetOrgFeature`, `adminSetUserOrgRole` (`handlers/admin.js` → `utils/studio/adminOps.js`), Admin page "Org features" |
+| Catalogue (numbers) | `functions/utils/studio/catalogue.js` (voices, built-in music and backgrounds, numbering) |
+| Library (media, uploads, defaults, costs, team) | `functions/utils/studio/library.js`, `storage.js` |
+| Voices (TTS) | `functions/utils/studio/tts.js` (Gemini and ElevenLabs, one shape) |
+| News videos | `utils/studio/shots.js`, `shotRender.js`, `api.js`, `handlers/shots.js` (see CUSTOMER_API.md) |
+| Scripts | `scripts/studio-seed-org.mjs` + `scripts/studio-seeds/*.json`, `scripts/studio-backfill-media.mjs`, `scripts/studio-voice-samples.mjs` |
+| Tests | `functions/test/studio/*.test.mjs` (in `cd functions && npm test`) |
+
+## 2. Tabs and feature switches
+
+`organisations/{orgId}.features.{key}` = true/false. The backend enforces every switch (callable:
+`permission-denied` with `details.code = 'FEATURE_DISABLED'`; HTTP: `403 FEATURE_DISABLED`); the page
+only shows enabled tabs.
+
+| Key | Label | New org | Org without a `features` map (before this shipped) | Enforced in |
+|---|---|---|---|---|
+| studio | Studio page | on | on | every Studio action |
+| media | Media library | on | on | media.list |
+| voices | Voices | off | off | voice defaults |
+| backgrounds | Music and backgrounds | off | off | uploads, deletes, music/background defaults |
+| apiKeys | Access keys for your systems | off | off | key create/list/revoke |
+| publish | Publishing to X, Instagram and YouTube | off | `publish.enabled` | publishing API, shots with `publish`, accounts |
+| shots | News shots | off | off | `POST /api/v1/shots` |
+| reels | Listing reels | off | on | `reelJobs` create |
+| sourcing | Property sourcing | off | on | Studio sourcing tab only (the sourcing jobs keep their own `sourcing.enabled`) |
+| callPoint | Call Point | off | on | Studio display only |
+| billing | Billing | on | on | billing, costs |
+| team | Team | on | on | team |
+
+Tabs: Overview (always), Media (media), Voices & backgrounds (voices or backgrounds), Sourcing
+(sourcing), Accounts & API (apiKeys, publish, or a signed-request feature), Billing (billing and
+allowed to see billing), Team (team). Adding a feature is one row in `FEATURES`.
+
+Switching is live and audited: every change writes `adminAudit` and a line in the org's activity.
+`publish` keeps the older `publish.enabled` in step (both are written).
+
+## 3. Roles (decision)
+
+`users/{uid}.orgRoles.{orgId}` = `owner` | `admin`; any other member is `member`.
+
+- **Members** see everything in the enabled tabs, play and download media, upload music and pictures,
+  and see connected-account status and the team.
+- **Owners/admins ("managers")** also create and revoke access keys, enter platform app credentials,
+  connect accounts, set defaults, delete library items, rotate the signing secret, and see billing.
+  Any member with the existing `canViewInvoices` grant also sees billing.
+- Roles are set only by Bosun operators (`adminSetUserOrgRole`); nobody can promote themselves.
+- An org that existed before roles has **no managers** until an operator names one. That is
+  deliberate: an access key can publish to the org's social accounts.
+- An operator (ADMIN_EMAILS) who is a member of the org acts as its admin. Operators are hidden from
+  the Team list that customers see.
+
+Why roles at all: without them any member could mint a key that publishes to the org's accounts or
+rotate the secret that the org's own platform depends on.
+
+## 4. Numbers
+
+Every voice, music track and background has a short number that never changes and is never reused.
+
+- Voices 1–24 are global (catalogue.js): 1 Kore, 2–3 and 6–7 ElevenLabs (premium), 4 Leda, 5 Charon,
+  8 Iapetus, 9–24 more Gemini voices (odd female, even male). New voices take the next number.
+- Music 1–4 and backgrounds 1–3 are built in. An org's uploads get numbers from 11 up, from the
+  counter `organisations/{orgId}.studio.counters.{music|background}`, which only ever grows, so a
+  deleted number is never handed out again. The seed script can file a track under a fixed number
+  (ETN: 50, 51).
+- Defaults: `studio.voices {male, female, default}`, `studio.music {default, breakingDefault}`,
+  `studio.background {default, breakingDefault}`. Defaults are checked against the catalogue.
+
+## 5. Data and storage
+
+| Collection / path | What | Read by |
+|---|---|---|
+| `organisations/{orgId}.features` | switches | members (org doc) |
+| `organisations/{orgId}.studio` | defaults, counters, `brand` (name, follow lines, labels, `logoPath`/`logoUrl`) | members (org doc) |
+| `studioAssets/{id}` | uploaded music and backgrounds: `orgId`, `kind`, `number`, `name`, `storagePath`, `url`, `palette`, `durationSec` | members of `orgId` |
+| `mediaItems/{type_id}` | the media library: `orgId`, `kind` (shot, reel), title, url, thumbnail, duration, voice, `chargedPaise`, `source`, `tags` | members of `orgId` |
+| `shotJobs/{sht_…}` | news video jobs | members of `orgId` |
+| `studioActivity/{id}` | the org's activity log | members of `orgId` |
+| `shotIdempotency`, `adminAudit` | backend only | nobody |
+| `orgSecrets/{orgId}` | platform app secrets (encrypted), signing secret | nobody (never returned) |
+| Storage `studio-uploads/{orgId}/{uid}/{file}` | the browser's upload staging; music ≤ 10 MB audio, pictures ≤ 5 MB JPEG/PNG/WebP | the uploader |
+| Storage `studio/{orgId}/{music,backgrounds,brand}/…` | filed library items (moved here by the callable) | members |
+| Storage `shots/{orgId}/{id}/` | finished news videos and posters | members (and download-token URLs) |
+
+All writes go through the `studio` callable, the workers or operator callables (Admin SDK). Indexes:
+`mediaItems` and `studioActivity` (orgId + time desc) in `firestore.indexes.json`.
+
+Uploading is two steps: the browser writes to its staging folder (the Storage rules check type and
+size), then `asset.add` checks it again, gives it its number and moves it under `studio/{orgId}/`.
+
+## 6. Media library
+
+Written by the reel worker (`reelJobs` → `kind: reel`) and the shot worker (`kind: shot`), keyed
+`{type}_{id}` so a retried worker never makes a duplicate. Older reels are filed with
+`scripts/studio-backfill-media.mjs` (only reel jobs still inside their 30-day TTL can be found; reels
+made before voices were selectable are filed with voice 1 Kore, which they used).
+
+## 7. Accounts, keys and secrets
+
+- **Access keys** are the publishing API's `publishApiKeys`; one key covers `/api/publish/v1` and
+  `/api/v1` (shots, catalogue). Shown once at creation; listed by prefix with created / last used.
+- **Platform apps**: the org enters its own X / Instagram / YouTube client id and secret; stored
+  encrypted in `orgSecrets/{orgId}.publishApps` and never shown again. **Connect** builds the
+  authorize URL for the caller's own org only (the org comes from the membership check, never the
+  request).
+- **Signing secret** (customer→Bosun signed requests: sourcing, listing reels, Call Point). Managers
+  can rotate it (type ROTATE). There is **no grace period**: the old secret stops working at once, so
+  the org's platform must be updated with the new one immediately. The new secret is shown once.
+
+## 8. Billing tab
+
+Wallet, pending and paid invoices (`invoices`, the same summary as the invoices screen), "Pay pending"
+via the existing flow, and a cost table by service and by month (India time), computed in the backend
+(`costBreakdown`) from the meter log and the wallet ledger.
+
+## 9. MaadiVeedu (which flows plug in)
+
+- **Listing reels** (`reelJobs`, signed request from the platform): the reel uses the org's default
+  voice (`studio.voices`; MaadiVeedu: female voice 1 Kore, the voice every reel used before), or a
+  `voice` the platform sends (`"male"`, `"female"`, a number). Premium voices fall back to voice 1 in
+  reels. Each ready reel lands in the media library with its style and language (the Media filters
+  Photo / Animated / English / Tamil). The `reels` switch gates new reels.
+- Note: the "same listing within 24 h" reuse (`reelLatest/{org__listing__style}`) does not look at the
+  voice, so after the default voice changes, a listing reel made in the last 24 h is reused as is;
+  `force: true` makes a new one.
+- **Sourcing** (Sellers, Buyers, Buyer checks lanes; runs from `sourcingRuns`) and **Call Point** are
+  shown in the Studio; the jobs themselves are still switched by their existing settings.
+- **Signing secret** status and rotation are on Accounts & API (see 7).
+- Publishing is off for MaadiVeedu ("ask Bosun to switch on").
+
+## 10. Setting up an org (operator)
+
+Seed files live in `scripts/studio-seeds/` (per-org data only). Always dry-run first.
+
+```bash
+# Orcatek / ETN: switches, voices (female 4 Leda, male 5 Charon), brand + logo, tracks 50 and 51
+node scripts/studio-seed-org.mjs scripts/studio-seeds/orcatek-etn.json --project bosun-76bba --dry-run
+node scripts/studio-seed-org.mjs scripts/studio-seeds/orcatek-etn.json --project bosun-76bba
+# MaadiVeedu: switches (reels, sourcing, media, billing, team, studio, voices), female voice 1
+node scripts/studio-seed-org.mjs scripts/studio-seeds/maadiveedu.json --project bosun-76bba --dry-run
+node scripts/studio-seed-org.mjs scripts/studio-seeds/maadiveedu.json --project bosun-76bba
+# File older reels in the media library
+node scripts/studio-backfill-media.mjs --project bosun-76bba --dry-run
+node scripts/studio-backfill-media.mjs --project bosun-76bba
+```
+
+The seed script writes the whole switch map (listed keys on, the rest off; each change audited),
+uploads tracks under their fixed numbers (skipped if already there) and is safe to re-run. Then name
+each org's owner on the Admin page (role selector) or with `adminSetUserOrgRole`.
+
+Voice samples for 9–24 are in `public/studio/voices/` (made once with
+`scripts/studio-voice-samples.mjs`, a paid call per voice; do not re-run without need).
