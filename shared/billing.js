@@ -43,7 +43,7 @@ export const INVOICE_SAC_CODE = '998315'; // SaaS / platform access (service, no
 // SAME invoice as the credit, so GST is computed ONCE on the combined (credit + fee) taxable base.
 export const PLATFORM_FEE_RATE = 0.10;
 /** This org's top-up fee rate: `organisations/{id}.platformFeeRate` (0–1) when set, else the default.
- *  OrcaTek is 0 (founder 16 Dec 2026: videos at ₹36 + GST, nothing else charged). */
+ *  OrcaTek is 0.05 (founder 16 Dec 2026); MaadiVeedu and the rest keep the 10% default. */
 export function platformFeeRateFor(org) {
   const r = org?.platformFeeRate;
   return typeof r === 'number' && Number.isFinite(r) && r >= 0 && r <= 1 ? r : PLATFORM_FEE_RATE;

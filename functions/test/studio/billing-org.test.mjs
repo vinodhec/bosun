@@ -23,6 +23,10 @@ test('top-up invoice: no fee line when the org fee rate is 0', () => {
   assert.equal(inv.taxableInr, 1000);
   assert.equal(inv.payableInr, 1180);
   assert.equal(inv.creditInr, 1000);
+  const five = buildInvoiceRecord({ org: { ...org, platformFeeRate: 0.05 }, orgId: 'o', creditInr: 1000, number: 'n', fy: 'f', seq: 3 });
+  assert.equal(five.lineItems[1].description, 'Platform fee (5%)');
+  assert.equal(five.platformFeeInr, 50);
+  assert.equal(five.payableInr, 1239);
   const std = buildInvoiceRecord({ org: { name: 'X' }, orgId: 'x', creditInr: 5000, number: 'n', fy: 'f', seq: 2 });
   assert.equal(std.lineItems.length, 2);
   assert.equal(std.payableInr, 6490);
