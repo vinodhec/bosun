@@ -52,6 +52,18 @@ test('setOrgFeature: writes the switch, audits it, logs Studio activity; publish
   await assert.rejects(setOrgFeature(db, { orgId: 'nope', key: 'shots', on: true, by: 'x' }), (e) => e.code === 'not-found');
 });
 
+test('setOrgFeature on an org with no features map keeps its legacy reels/sourcing on', async () => {
+  const db = fakeDb();
+  await db.collection('organisations').doc('mv').set({ name: 'MV' });
+  await setOrgFeature(db, { orgId: 'mv', key: 'voices', on: true, by: 'op', nowMs: 9 });
+  const org = db.raw('organisations', 'mv');
+  for (const k of ['reels', 'sourcing', 'callPoint', 'voices', 'studio']) assert.equal(F.featureOn(org, k), true, k);
+  assert.equal(F.featureOn(org, 'shots'), false);
+  await setOrgFeature(db, { orgId: 'mv', key: 'shots', on: true, by: 'op', nowMs: 10 });
+  assert.equal(F.featureOn(db.raw('organisations', 'mv'), 'reels'), true);
+  assert.equal(F.featureOn(db.raw('organisations', 'mv'), 'shots'), true);
+});
+
 test('roles: operator sets owner/admin/member for members only; audited', async () => {
   const db = fakeDb();
   await db.collection('users').doc('u1').set({ email: 'a@orca', orgIds: ['o1'] });

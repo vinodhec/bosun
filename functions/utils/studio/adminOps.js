@@ -4,7 +4,7 @@
  * customer sees "Bosun switched on News shots"). Wrapped by adminSetOrgFeature /
  * adminSetUserOrgRole in handlers/admin.js.
  */
-import { ADMIN_AUDIT, FEATURES, featureOn, featurePatch, isFeatureKey } from '../features.js';
+import { ADMIN_AUDIT, FEATURES, featureMap, featureOn, featurePatch, isFeatureKey } from '../features.js';
 import { isMember } from '../orgs.js';
 import { logActivity } from './access.js';
 
@@ -20,7 +20,13 @@ export async function setOrgFeature(db, { orgId, key, on, by, nowMs = Date.now()
   const snap = await ref.get();
   if (!snap.exists) throw new AdminOpError('not-found', 'Organisation not found.');
   const before = featureOn(snap.data(), key);
-  const patch = featurePatch(key, on, nowMs);
+  // An org from before the switches has no features map and runs on the legacy rules (reels,
+  // sourcing, Call Point on). Writing one dotted key would create the map and flip every other key
+  // to its new-org default, so the first switch writes today's full state, then the change.
+  const org = snap.data();
+  const patch = (org.features && typeof org.features === 'object')
+    ? featurePatch(key, on, nowMs)
+    : { features: { ...featureMap(org), [key]: on }, featuresUpdatedAt: nowMs };
   if (key === 'publish') patch['publish.enabled'] = on; // keep the older switch in step
   await ref.update(patch);
   const label = FEATURES.find((f) => f.key === key).label;
