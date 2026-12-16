@@ -226,3 +226,5 @@ export { publishApi, publishPostCreated, publishWorker, publishMaintenance } fro
 // Customer Studio (org dashboard): media library, voices, music and backgrounds, access keys,
 // connected accounts, billing, team. One callable with an action; see docs/CUSTOMER_STUDIO.md.
 export { studio } from './handlers/studio.js';
+// News shots (POST /api/v1/shots → shotJobs/{id}); utils/studio/shots.js, docs/CUSTOMER_API.md.
+export { processShotJob } from './handlers/shots.js';

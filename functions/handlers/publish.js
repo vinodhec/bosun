@@ -2,7 +2,7 @@
  * Social publishing service, per organisation. An org's CMS calls our API (with one of the org's
  * API keys) to publish one news item to the org's OWN X, Instagram and YouTube accounts.
  *
- *   publishApi          HTTP — /api/publish/**, /oauth/**, /publish-admin (Hosting rewrites)
+ *   publishApi          HTTP — /api/publish/**, /api/v1/**, /oauth/**, /publish-admin (Hosting rewrites)
  *   publishPostCreated  Firestore trigger — runs a new post at once
  *   publishWorker       every minute — scheduled (publish_at) posts, retries, Instagram processing
  *   publishMaintenance  daily — refresh Instagram's 60-day token (and keep X/Google alive), purge

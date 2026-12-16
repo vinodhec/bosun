@@ -13,9 +13,12 @@ if (!GlobalFonts.has('Noto Sans')) {
   GlobalFonts.registerFromPath(path.join(FONT_DIR, 'NotoSans-Bold.ttf'), 'Noto Sans');
   GlobalFonts.registerFromPath(path.join(FONT_DIR, 'NotoSans-Regular.ttf'), 'Noto Sans');
 }
+// The bundled bold Latin under its own name too: where the machine already has a "Noto Sans"
+// (a dev box), the bundled files above are skipped and "bold" would fall back to the regular face.
+if (!GlobalFonts.has('Bosun Sans Bold')) GlobalFonts.registerFromPath(path.join(FONT_DIR, 'NotoSans-Bold.ttf'), 'Bosun Sans Bold');
 
-export const FAMILY_TA = '"Noto Sans Tamil", "Noto Sans"';
-export const FAMILY_EN = '"Noto Sans", "Noto Sans Tamil"';
+export const FAMILY_TA = '"Noto Sans Tamil", "Bosun Sans Bold", "Noto Sans"';
+export const FAMILY_EN = '"Bosun Sans Bold", "Noto Sans", "Noto Sans Tamil"';
 export const hasTamil = (s) => /[஀-௿]/.test(String(s || ''));
 export const famFor = (text) => (hasTamil(text) ? FAMILY_TA : FAMILY_EN);
 export const fontsReady = () => GlobalFonts.has('Noto Sans Tamil') && GlobalFonts.has('Noto Sans');

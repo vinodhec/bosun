@@ -22,6 +22,9 @@
  *   GET|POST /oauth/{x|youtube|instagram}/start?org_id=        → { authorize_url } for that org
  *   GET  /oauth/{x|youtube|instagram}/callback                 the platforms redirect here
  *   GET  /publish-admin                                        the internal upload screen
+ *
+ *   Customer API (same X-API-Key, utils/studio/api.js): POST /api/v1/shots, GET /api/v1/shots/{id},
+ *   GET /api/v1/catalogue
  */
 import { safeEqual, loadKey } from './crypto.js';
 import { PLATFORMS, PLATFORM_NAMES as NAMES, redirectUri, defaultRateLimit } from './config.js';
@@ -38,6 +41,7 @@ import { renderAdminPage, renderResultPage } from './adminPage.js';
 import * as X from './x.js';
 import * as YT from './youtube.js';
 import * as IG from './instagram.js';
+import { customerRoute } from '../studio/api.js';
 
 function sendJson(res, status, body) {
   res.set('Cache-Control', 'no-store');
@@ -314,6 +318,11 @@ export async function handle(req, res, ctx) {
       }
       if (method !== 'GET') return fail(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET.');
       return await postsGet(req, res, ctx, who.org, decodeURIComponent(path.slice('/api/publish/v1/posts/'.length)));
+    }
+
+    if (path.startsWith('/api/v1/')) {
+      const h = { fail, sendJson, parseBody, authOrg, tokensFor };
+      if (await customerRoute(req, res, ctx, h, path, method)) return undefined;
     }
 
     return fail(res, 404, 'NOT_FOUND', 'Unknown endpoint.');

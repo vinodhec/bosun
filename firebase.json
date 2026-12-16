@@ -6,6 +6,7 @@
       { "source": "/i/**", "function": { "functionId": "publicInvoice", "region": "asia-south1" } },
       { "source": "/d/**", "function": { "functionId": "publicDues", "region": "asia-south1" } },
       { "source": "/api/publish/**", "function": { "functionId": "publishApi", "region": "asia-south1" } },
+      { "source": "/api/v1/**", "function": { "functionId": "publishApi", "region": "asia-south1" } },
       { "source": "/oauth/**", "function": { "functionId": "publishApi", "region": "asia-south1" } },
       { "source": "/publish-admin", "function": { "functionId": "publishApi", "region": "asia-south1" } },
       { "source": "**", "destination": "/index.html" }

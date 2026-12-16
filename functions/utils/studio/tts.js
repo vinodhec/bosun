@@ -20,6 +20,9 @@ export const ELEVEN_MODEL = 'eleven_multilingual_v2';
 export const ELEVEN_SETTINGS = { stability: 0.55, similarity_boost: 0.75, style: 0.15 };
 export const NEWS_DIRECTION_TA = 'Read this Tamil news headline in a clear, confident, professional Tamil news-reader voice, at a brisk broadcast pace: ';
 export const NEWS_DIRECTION_EN = 'Read this news item in a clear, confident, professional news-reader voice, at a brisk broadcast pace: ';
+/** One continuous take of a whole news shot (headline + sentences + follow line), as the ETN shots were read. */
+export const BULLETIN_DIRECTION_TA = 'Read this Tamil news bulletin in a clear, confident, professional Tamil news-reader voice, at one steady brisk broadcast pace from the first word to the last (the first line is a headline: read it at exactly the same pace as the rest, not slower; say English names as English names). Read it as a single continuous take: ';
+export const BULLETIN_DIRECTION_EN = 'Read this news bulletin in a clear, confident, professional news-reader voice, at one steady brisk broadcast pace from the first word to the last (the first line is a headline: read it at the same pace as the rest, not slower). Read it as a single continuous take: ';
 
 export class TtsError extends Error {
   constructor(message, { engine, retryable = false } = {}) { super(message); this.engine = engine; this.retryable = retryable; }
