@@ -41,6 +41,8 @@ async function signingStatus(db, orgId) {
   return { set: !!sec?.secret, rotated_at_ms: toMs(sec?.rotatedAt ?? sec?.updatedAt ?? null) };
 }
 
+const usesSigning = (f) => !!(f.sourcing || f.reels || f.callPoint);
+
 /** action → { features, manage, billing, run(c, data, deps) } */
 export const ACTIONS = {
   // ── Overview ────────────────────────────────────────────────────────────────────────────────
@@ -155,7 +157,7 @@ export const ACTIONS = {
       return {
         publish_on: c.features.publish,
         platforms: PLATFORMS.map((p) => ({ platform: p, name: PLATFORM_NAMES[p], app_configured: sum.apps[p].configured, client_id: c.org.publish?.apps?.[p]?.clientId || null, ...sum.accounts[p] })),
-        signing_secret: c.features.sourcing || c.features.reels || c.features.callPoint ? sign : null,
+        signing_secret: usesSigning(c.features) ? sign : null,
       };
     },
   },
@@ -190,8 +192,11 @@ export const ACTIONS = {
     },
   },
   'signing.rotate': {
-    features: ['sourcing'], manage: true,
+    // The signed-request secret is shared by every customer→Bosun call (sourcing, listing reels,
+    // the Call Point), so any one of them being on is enough; `accounts` shows it on the same rule.
+    manage: true,
     async run(c, d, { db, now }) {
+      if (!usesSigning(c.features)) throw new StudioError('permission-denied', 'This part of the Studio is not switched on for your organisation.', { code: 'FEATURE_DISABLED', feature: 'sourcing' });
       if (d.confirm !== 'ROTATE') throw bad('Type ROTATE to confirm. Your platform stops working with Bosun until it has the new secret.', 'confirm');
       const secret = generateSourcingSecret();
       await db.collection('orgSecrets').doc(c.orgId).set({ sourcing: { secret, rotatedAt: now(), rotatedBy: c.email || c.uid } }, { merge: true });

@@ -145,7 +145,7 @@ test('accounts: app secret is write-only; connect is for the caller\'s own org o
 });
 
 test('MaadiVeedu: sourcing lanes and runs, signing secret status and manager-only rotate', async () => {
-  const { db, mvu, op } = await setup();
+  const { db, mvu, op, own } = await setup();
   await db.collection('orgSecrets').doc('mv').set({ sourcing: { secret: 'old-secret', updatedAt: NOW - 5000 } });
   await db.collection('sourcingRuns').doc('r1').set({ orgId: 'mv', trigger: 'cron', startedAt: NOW - 3600e3, relayed: 4, amountInr: 120, targets: [{ locality: 'Panjappur' }] });
   await db.collection('sourcingRuns').doc('r2').set({ orgId: 'mv', trigger: 'buyer-cron', startedAt: NOW - 600e3, relayed: 2, amountInr: 40, targets: [] });
@@ -161,6 +161,9 @@ test('MaadiVeedu: sourcing lanes and runs, signing secret status and manager-onl
   const r = await mvu({ action: 'signing.rotate', confirm: 'ROTATE' });
   assert.match(r.secret, /^[0-9a-f]{64}$/);
   assert.equal(db.raw('orgSecrets', 'mv').sourcing.secret, r.secret);
+  // Orcatek uses no signed requests (no sourcing, reels or Call Point): nothing to rotate.
+  await assert.rejects(own({ action: 'signing.rotate', confirm: 'ROTATE' }), (e) => e.details?.code === 'FEATURE_DISABLED');
+  assert.equal((await own({ action: 'accounts' })).signing_secret, null);
   // The operator is a member of both orgs and switches with orgId.
   assert.equal((await op({ action: 'overview', orgId: 'orca' })).org.name, 'Orcatek');
   assert.equal((await op({ action: 'overview' })).org.name, 'MaadiVeedu');
