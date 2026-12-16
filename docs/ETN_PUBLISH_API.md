@@ -15,6 +15,11 @@ and you can read the result per platform.
 X-API-Key: bpub_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ```
 
+The same key also makes news videos from text (`POST https://practicethedeal.com/api/v1/shots`, with
+an optional `publish` block that hands the finished video to this API) and lists your numbered
+voices, music and backgrounds (`GET /api/v1/catalogue`): see `docs/CUSTOMER_API.md`. Your team can
+create and revoke keys, see connected accounts and every video in the Bosun Studio.
+
 The accounts themselves are connected once by Bosun (OAuth with ETN's own X, Google and Instagram
 apps). You never send platform tokens.
 
