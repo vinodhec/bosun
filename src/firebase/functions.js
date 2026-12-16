@@ -137,3 +137,9 @@ export const adminBuyerChecks = httpsCallable(functions, 'adminBuyerChecks');
 export const listMyInvoices = httpsCallable(functions, 'listMyInvoices');
 export const getMyInvoiceHtml = httpsCallable(functions, 'getMyInvoiceHtml');
 export const getMyInvoiceShareLink = httpsCallable(functions, 'getMyInvoiceShareLink');
+
+// Studio: one callable, many actions — studio({ action, orgId, ...data }); see functions/handlers/studio.js.
+export const studio = httpsCallable(functions, 'studio');
+// Operator controls for an org's switched-on parts and each member's role in it.
+export const adminSetOrgFeature = httpsCallable(functions, 'adminSetOrgFeature');
+export const adminSetUserOrgRole = httpsCallable(functions, 'adminSetUserOrgRole');

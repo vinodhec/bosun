@@ -42,6 +42,8 @@ import {
   deployProd,
   adminConnectFigma,
   adminDisconnectFigma,
+  adminSetOrgFeature,
+  adminSetUserOrgRole,
 } from '../firebase/functions.js';
 import { onSnapshot, taskDocRef } from '../firebase/firestore.js';
 import Navbar from '../components/Navbar.jsx';
@@ -705,6 +707,109 @@ function Ledger({ orgs }) {
 
 // Per-user "go live" access. Publishing a fix to testing is open to everyone in an org; making
 // it live (production) is granted per person here. Pick an org, then switch each teammate on/off.
+// Per-org feature switches (what the org's Studio shows and which customer actions work) and each
+// member's role in the org (owners/admins manage keys, connections, defaults). Operator-only.
+function OrgFeatures({ orgs, onChanged }) {
+  const [orgId, setOrgId] = useState('');
+  const [users, setUsers] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const org = orgs.find((o) => o.id === orgId) || null;
+  const rows = Array.isArray(org?.features) ? org.features : [];
+
+  const pick = async (id) => {
+    setOrgId(id); setUsers([]); setErr(''); setMsg('');
+    if (!id) return;
+    setBusy(true);
+    try { const { data } = await adminListUsers({ orgId: id }); setUsers(data.users || []); }
+    catch { setErr('Failed to load people.'); }
+    finally { setBusy(false); }
+  };
+
+  const toggle = async (f) => {
+    const next = !f.on;
+    if (!next && !window.confirm(`Switch off "${f.label}" for ${org?.name || orgId}? Its part of the Studio and the matching customer actions stop at once.`)) return;
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      await adminSetOrgFeature({ orgId, key: f.key, on: next });
+      setMsg(`${f.label} switched ${next ? 'on' : 'off'}.`);
+      await onChanged?.();
+    } catch (e) { setErr(e?.message || 'Could not change that feature.'); }
+    finally { setBusy(false); }
+  };
+
+  const setRole = async (u, role) => {
+    if (role === (u.orgRole || 'member')) return;
+    setBusy(true); setErr(''); setMsg('');
+    try {
+      await adminSetUserOrgRole({ uid: u.uid, orgId, role });
+      setUsers((list) => list.map((x) => (x.uid === u.uid ? { ...x, orgRole: role } : x)));
+      setMsg(`${u.email || 'User'} is now ${role === 'admin' || role === 'owner' ? 'an' : 'a'} ${role} of ${org?.name || orgId}.`);
+    } catch (e) { setErr(e?.message || 'Could not change that role.'); }
+    finally { setBusy(false); }
+  };
+
+  return (
+    <section className="space-y-3 rounded-2xl border border-line bg-white p-5">
+      <h2 className="font-semibold text-ink">Org features</h2>
+      <p className="text-xs text-ink-soft">What each organisation has switched on (Studio tabs and customer actions), and who manages it. Grey "default" means the org has no explicit setting yet.</p>
+      <select className={field} value={orgId} onChange={(e) => pick(e.target.value)}>
+        <option value="">Select organisation…</option>
+        {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
+      {org && (
+        <div className="divide-y divide-line rounded-xl border border-line">
+          {rows.map((f) => (
+            <div key={f.key} className="flex items-center justify-between gap-3 px-3 py-2">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-ink">{f.label}</p>
+                <p className="text-[11px] text-ink-muted">{f.key}{f.explicit ? '' : ' · default'}</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!!f.on}
+                aria-label={`${f.label}: ${f.on ? 'on' : 'off'}`}
+                disabled={busy}
+                onClick={() => toggle(f)}
+                className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-60 ${f.on ? 'bg-brand-600' : 'bg-line-strong'}`}
+              >
+                <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${f.on ? 'left-[22px]' : 'left-0.5'}`} />
+              </button>
+            </div>
+          ))}
+          {!rows.length && <p className="px-3 py-2 text-xs text-ink-muted">No feature list returned for this org.</p>}
+        </div>
+      )}
+      {org && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold text-ink">Roles in {org.name}</h3>
+          {busy && !users.length && <p className="text-xs text-ink-muted">Loading…</p>}
+          {!busy && !users.length && <p className="text-xs text-ink-muted">No members yet.</p>}
+          {users.map((u) => (
+            <div key={u.uid} className="flex items-center justify-between gap-3 rounded-lg bg-canvas px-3 py-2">
+              <span className="min-w-0 truncate text-sm text-ink">{u.email || u.uid}</span>
+              <select
+                className="rounded-lg border border-line bg-white px-2 py-1 text-sm outline-none focus:border-brand-500"
+                value={u.orgRole || 'member'}
+                disabled={busy}
+                onChange={(e) => setRole(u, e.target.value)}
+              >
+                <option value="owner">Owner</option>
+                <option value="admin">Admin</option>
+                <option value="member">Member</option>
+              </select>
+            </div>
+          ))}
+        </div>
+      )}
+      {err && <p className="text-sm text-bad">{err}</p>}
+      {msg && <p className="text-sm text-green-700">{msg}</p>}
+    </section>
+  );
+}
+
 function DeployAccess({ orgs }) {
   const [orgId, setOrgId] = useState('');
   const [users, setUsers] = useState([]);
@@ -2186,6 +2291,7 @@ export default function Admin() {
 
         <Receivables />
         <DeployAccess orgs={orgs} />
+        <OrgFeatures orgs={orgs} onChanged={refresh} />
 
         <GstReports />
         <PurchaseLedger />

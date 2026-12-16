@@ -16,6 +16,8 @@ export function useOrgs(user) {
   const [state, setState] = useState({ orgs: [], activeOrgId: null, loading: true });
   useEffect(() => {
     if (!user) { setState({ orgs: [], activeOrgId: null, loading: false }); return undefined; }
+    // A newly signed-in user is loading until their user doc arrives (not "no orgs").
+    setState((s) => (s.loading ? s : { ...s, loading: true }));
     let orgUnsubs = [];
     const cleanupOrgs = () => { orgUnsubs.forEach((u) => u()); orgUnsubs = []; };
 

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../hooks/useAuth.js';
-import { useOrgs } from '../hooks/useOrgs.js';
-import { createTask, listMySessions, reviseSession, approveFix, confirmQuote, declineQuote, customerDeployTesting, customerDeployProd, customerPreviewTesting, customerRevertTesting, planFeature, approveFeaturePlan, reviseFeaturePlan, editFeaturePlan, addFeatureChange, listMyFeatures, retryFeatureStep, planDesign, listMyDesigns, startComparison, listMyComparisons, startChat, listMyChats, setActiveOrg, shareSession, unshareSession, shareFeature, unshareFeature } from '../firebase/functions.js';
+import { useActiveOrg } from '../hooks/useActiveOrg.jsx';
+import { createTask, listMySessions, reviseSession, approveFix, confirmQuote, declineQuote, customerDeployTesting, customerDeployProd, customerPreviewTesting, customerRevertTesting, planFeature, approveFeaturePlan, reviseFeaturePlan, editFeaturePlan, addFeatureChange, listMyFeatures, retryFeatureStep, planDesign, listMyDesigns, startComparison, listMyComparisons, startChat, listMyChats, shareSession, unshareSession, shareFeature, unshareFeature } from '../firebase/functions.js';
 import { Link, useLocation } from 'react-router-dom';
 import Navbar from '../components/Navbar.jsx';
 import ShareControl from '../components/ShareControl.jsx';
@@ -62,11 +62,8 @@ export default function Dashboard() {
   const { user } = useAuth();
   // A user can belong to several orgs; the dropdown picks the active one and everything below —
   // wallet, fixes, features, board — is scoped to it.
-  const { orgs, activeOrgId, loading: orgsLoading } = useOrgs(user);
-  const [selectedOrgId, setSelectedOrgId] = useState(null);
-  useEffect(() => { if (activeOrgId && !selectedOrgId) setSelectedOrgId(activeOrgId); }, [activeOrgId, selectedOrgId]);
-  const orgId = selectedOrgId || activeOrgId || null;
-  const org = orgsLoading ? undefined : (orgs.find((o) => o.id === orgId) || null);
+  // The selection itself is shared (hooks/useActiveOrg.jsx) so the Navbar switcher drives it too.
+  const { orgs, orgId, org, switchOrg: selectOrg } = useActiveOrg();
   const { members, meId } = useOrgStats(user, orgId);
   // "Continue editing" on a Chat & code card: which branch the console should reopen when it mounts.
   const [consoleResume, setConsoleResume] = useState(null);
@@ -153,14 +150,17 @@ export default function Dashboard() {
     await Promise.all([refresh(oid), refreshFeatures(oid), refreshDesigns(oid), refreshComparisons(oid), refreshChats(oid)]);
   }, [refresh, refreshFeatures, refreshDesigns, refreshComparisons, refreshChats, orgId]);
 
-  // Switch the active org: optimistic local select, clear the lists, persist the choice, reload.
-  const switchOrg = useCallback(async (id) => {
-    if (!id || id === orgId) return;
-    setSelectedOrgId(id);
-    setSessions(null); setFeatures(null); setDesigns(null); setComparisons(null); setChats(null);
-    try { await setActiveOrg({ orgId: id }); } catch { /* selection still applies locally */ }
-    refreshAll(id);
-  }, [orgId, refreshAll]);
+  // Switch the active org: optimistic local select + persist (shared hook). Whoever switched it —
+  // this page's dropdown or the Navbar — the lists are cleared here and the effect below reloads
+  // them for the new org.
+  const switchOrg = useCallback((id) => selectOrg(id), [selectOrg]);
+  const prevOrgId = useRef(orgId);
+  useEffect(() => {
+    if (prevOrgId.current && orgId && prevOrgId.current !== orgId) {
+      setSessions(null); setFeatures(null); setDesigns(null); setComparisons(null); setChats(null);
+    }
+    prevOrgId.current = orgId;
+  }, [orgId]);
 
   // Initial load + light polling while anything is in progress — a live fix, or a feature whose
   // steps are still running / advancing. Latest state is read via functional setState so the
