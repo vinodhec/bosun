@@ -46,7 +46,9 @@ import {
   adminSetUserOrgRole,
 } from '../firebase/functions.js';
 import { onSnapshot, taskDocRef } from '../firebase/firestore.js';
-import Navbar from '../components/Navbar.jsx';
+import Navbar, { ADMINS } from '../components/Navbar.jsx';
+import { Navigate } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth.js';
 import { shareOnWhatsApp, copyText } from '../utils/share.js';
 import SourcingRuns from '../components/SourcingRuns.jsx';
 import BuyerChecks from '../components/BuyerChecks.jsx';
@@ -2047,7 +2049,16 @@ function Chats({ orgs }) {
   );
 }
 
+// Customers (org owners/admins included) never see the operator console: anyone not on the operator
+// list is sent home before it renders. The callables enforce the same list server-side (requireAdmin).
 export default function Admin() {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user?.email || !ADMINS.includes(user.email.toLowerCase())) return <Navigate to="/" replace />;
+  return <AdminConsole />;
+}
+
+function AdminConsole() {
   const [orgs, setOrgs] = useState([]);
   const [metrics, setMetrics] = useState(null);
   const [metricsBusy, setMetricsBusy] = useState(false);

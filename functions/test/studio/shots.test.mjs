@@ -311,3 +311,11 @@ test('worker: a fixed per-org price (pricing.news_shot) wins over cost-plus', as
   assert.equal(w.settled[0].pricePaiseOverride, 3600);
   assert.equal(db.raw(SHOTS, 'sht_0000000000000001').chargedPaise, 3600);
 });
+
+test('shot view: a free trial video says so; internal cost never leaves', () => {
+  const v = shotView('sht_x', { status: 'ready', createdAtMs: T0, chargedPaise: 0, freeTrial: true, cost: { ttsUsd: 0.01, renderUsd: 0.01 }, warnings: [] });
+  assert.equal(v.free_trial, true);
+  assert.equal(v.charged_inr, 0);
+  assert.ok(!JSON.stringify(v).includes('Usd'));
+  assert.equal(shotView('sht_y', { status: 'ready', createdAtMs: T0, chargedPaise: 3600 }).free_trial, undefined);
+});

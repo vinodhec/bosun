@@ -6,7 +6,7 @@ import { useActiveOrg } from '../hooks/useActiveOrg.jsx';
 import { featureMap } from '../../functions/utils/features.js';
 import BalanceBadge from './BalanceBadge.jsx';
 
-const ADMINS = (import.meta.env.VITE_ADMIN_EMAILS || 'vinodhec@gmail.com')
+export const ADMINS = (import.meta.env.VITE_ADMIN_EMAILS || 'vinodhec@gmail.com')
   .split(',')
   .map((s) => s.trim().toLowerCase())
   .filter(Boolean);

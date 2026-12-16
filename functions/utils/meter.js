@@ -248,7 +248,7 @@ export const SERVICE_DEFS = {
     pricePaise: 0,
     accrualField: 'newsShotAccrualPaise',
     kind: 'news_shot',
-    label: 'News shot video — cost-plus',
+    label: 'News video',
   },
   // Buyer background check (handlers/buyerChecks.js). Settled in-process by the batch on a verdict
   // WITH evidence; an "unclear" verdict and the 14-day override review bill nothing. One check

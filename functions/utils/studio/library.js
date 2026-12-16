@@ -61,6 +61,7 @@ export async function recordMedia(db, item) {
 const mediaView = (id, d) => ({
   id, kind: d.kind, title: d.title, status: d.status, created_at_ms: d.createdAtMs, duration_sec: d.durationSec,
   voice: d.voice, music: d.music, background: d.background, charged_paise: d.chargedPaise,
+  ...(d.freeTrial ? { free_trial: true } : {}),
   url: d.url, thumbnail_url: d.thumbnailUrl, source: d.source?.type || null, tags: d.tags || {},
 });
 
@@ -202,7 +203,10 @@ export async function costBreakdown(db, orgId, { nowMs = Date.now(), months = 6,
     const at = toMs(r.createdAt);
     if (at == null || at < since) continue;
     const def = SERVICE_DEFS[r.service];
-    rows.push({ key: r.service, label: def?.label || r.service, at, count: r.qty || 1, paise: r.waived ? 0 : (r.pricePaise || 0) * (r.qty || 1) });
+    // Free trial work (r.freeTrial, set by the operator) is listed apart, at ₹0.
+    rows.push(r.freeTrial
+      ? { key: 'free_trial', label: 'Free trial videos', at, count: r.qty || 1, paise: 0 }
+      : { key: r.service, label: def?.label || r.service, at, count: r.qty || 1, paise: r.waived ? 0 : (r.pricePaise || 0) * (r.qty || 1) });
   }
   const tx = await db.collection('transactions').where('orgId', '==', orgId).where('type', '==', 'debit').get();
   for (const d of tx.docs) {

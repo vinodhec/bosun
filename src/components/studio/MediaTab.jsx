@@ -39,7 +39,7 @@ function exportCsv(items, orgName) {
   const rows = [['Title', 'Kind', 'Date', 'Length (s)', 'Voice', 'Cost (Rs)', 'Status', 'Link']];
   for (const m of items) {
     rows.push([m.title, kindLabel(m.kind), m.created_at_ms ? new Date(m.created_at_ms).toISOString().slice(0, 10) : '', m.duration_sec ?? '', voiceText(m.voice),
-      m.charged_paise != null ? (m.charged_paise / 100).toFixed(2) : '', m.status, m.url || '']);
+      m.free_trial ? 'Free trial' : m.charged_paise != null ? (m.charged_paise / 100).toFixed(2) : '', m.status, m.url || '']);
   }
   const blob = new Blob([rows.map((r) => r.map(csvCell).join(',')).join('\n')], { type: 'text/csv' });
   const a = document.createElement('a');
@@ -90,7 +90,9 @@ function MediaCard({ m }) {
         </p>
         <div className="flex items-center justify-between gap-2">
           {ready ? <StatusPill tone="good">Ready</StatusPill> : m.status === 'failed' ? <StatusPill tone="bad">Failed</StatusPill> : <StatusPill>{m.status || 'Working'}</StatusPill>}
-          <span className="text-xs tabular-nums text-ink-soft">{m.charged_paise != null ? paiseINR(m.charged_paise) : ''}</span>
+          {m.free_trial
+            ? <StatusPill tone="good">Free trial</StatusPill>
+            : <span className="text-xs tabular-nums text-ink-soft">{m.charged_paise != null ? paiseINR(m.charged_paise) : ''}</span>}
         </div>
         {(style || lang) && (
           <p className="text-[11px] text-ink-muted">{[style, lang === 'ta' ? 'Tamil' : lang === 'en' ? 'English' : null].filter(Boolean).join(' · ')}</p>

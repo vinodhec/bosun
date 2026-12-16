@@ -693,6 +693,11 @@ customer is named in code: per-org data lives in `organisations/{orgId}` (`featu
   only the shots API and Studio text read it so far; keep it above the org's biggest single charge), and
   `platformFeeRate` 0.05 (`platformFeeRateFor(org)`: a 5% fee line on its top-up invoices instead of
   10%; 0 drops the fee line). MaadiVeedu stays on the 10% default.
+- **What customers never see (founder 16 Dec 2026):** the operator console (/admin sends non-operators
+  home; callables enforce `requireAdmin`) and Bosun's internal cost. `shotJobs` (holds `cost.ttsUsd` /
+  `renderUsd`) is backend-only in firestore.rules; customer views carry only `charged_*`. Videos made free
+  as a trial carry `freeTrial: true` on the shot, its media item and its meter row: "Free trial" in the
+  Media tab, `free_trial: true` in the API, a "Free trial videos" ₹0 row in Costs.
 - **Media library** `mediaItems/{type_id}` is written by the reel and shot workers; older reels via
   `scripts/studio-backfill-media.mjs`.
 

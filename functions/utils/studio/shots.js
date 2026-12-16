@@ -197,6 +197,7 @@ export function shotView(id, d) {
     thumbnail_url: d.thumbnailUrl || null,
     duration_sec: d.durationSec ?? null,
     charged_inr: d.chargedPaise != null ? d.chargedPaise / 100 : null,
+    ...(d.freeTrial ? { free_trial: true } : {}),
     publish: d.publish ? { targets: d.publish.targets, post_id: d.postId || null, error: d.publishError || null } : null,
     error: d.status === 'failed' ? d.error || 'The video could not be made.' : null,
     // Pictures that could not be fetched were skipped; tell the customer which (internal ones stay internal).

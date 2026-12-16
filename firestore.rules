@@ -212,9 +212,10 @@ service cloud.firestore {
       allow read:  if memberOf(resource.data.orgId);
       allow write: if false;
     }
+    // Shot jobs carry Bosun's internal cost (cost.ttsUsd / renderUsd): backend only. Customers see a
+    // shot through the API (shotView) and the Studio media library, never this doc (founder 16 Dec 2026).
     match /shotJobs/{id} {
-      allow read:  if memberOf(resource.data.orgId);
-      allow write: if false;
+      allow read, write: if false;
     }
     match /studioActivity/{id} {
       allow read:  if memberOf(resource.data.orgId);
