@@ -302,7 +302,10 @@ export async function processShot(deps, id) {
     const renderSec = (now() - started) / 1000;
     const ttsCostUsd = shotTtsCostUsd({ engine: take.engine || job.voice?.engine, chars: take.chars ?? segs.join(' ').length, seconds: voiceSec });
     const renderCostUsd = shotRenderCostUsd({ seconds: renderSec, ...WORKER });
-    const pricePaise = shotChargePaise({ ttsCostUsd, imageCostUsd: 0, renderCostUsd });
+    // A fixed per-org price wins (organisations/{id}.pricing.news_shot, paise; OrcaTek ₹36 from 16 Dec 2026);
+    // otherwise cost-plus. The wallet is ex-GST: GST is billed on the top-up invoice.
+    const fixed = org.pricing?.news_shot;
+    const pricePaise = Number.isInteger(fixed) && fixed >= 0 ? fixed : shotChargePaise({ ttsCostUsd, imageCostUsd: 0, renderCostUsd });
     const settled = await deps.settle({
       db, orgId: job.orgId, service: 'news_shot', idempotencyKey: id, qty: 1, pricePaiseOverride: pricePaise,
       description: `News shot video (${job.headline.slice(0, 60)})`,

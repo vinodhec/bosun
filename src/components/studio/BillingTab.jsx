@@ -112,13 +112,13 @@ function Invoices({ data }) {
   );
 }
 
-function Wallet({ balance }) {
-  const low = isLowBalance(balance);
-  const stopped = blocksNewWork(balance);
+function Wallet({ balance, stopBelow = WALLET_STOP_BELOW_INR }) {
+  const stopped = blocksNewWork(balance, stopBelow);
+  const low = !stopped && stopBelow >= WALLET_STOP_BELOW_INR && isLowBalance(balance);
   return (
     <Section title="Wallet">
       <p className={`text-3xl font-bold tabular-nums ${stopped ? 'text-bad' : 'text-ink'}`}>{inr(balance)}</p>
-      <p className="mt-1 text-sm text-ink-soft">New work stops when the balance is below {inr(WALLET_STOP_BELOW_INR)}.</p>
+      <p className="mt-1 text-sm text-ink-soft">New work stops when the balance is below {inr(stopBelow)}.</p>
       {(stopped || low) && (
         <p className="mt-3 rounded-lg bg-warn-soft px-3 py-2 text-sm text-ink">
           {stopped ? 'New work is paused until the wallet is topped up.' : 'The balance is running low.'} To add money, pay a pending invoice or ask Bosun.
@@ -232,7 +232,7 @@ export default function BillingTab({ orgId }) {
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="space-y-6">
         <Invoices data={res.data} />
-        <Wallet balance={res.data.wallet.balance_inr} />
+        <Wallet balance={res.data.wallet.balance_inr} stopBelow={res.data.wallet.stop_below_inr ?? WALLET_STOP_BELOW_INR} />
       </div>
       <Costs orgId={orgId} />
     </div>

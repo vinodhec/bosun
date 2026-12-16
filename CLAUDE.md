@@ -686,8 +686,12 @@ customer is named in code: per-org data lives in `organisations/{orgId}` (`featu
 - **News videos** (`POST /api/v1/shots`, same `X-API-Key` as publishing; Hosting rewrite `/api/v1/**`
   → `publishApi`): `shotJobs/{id}` → `processShotJob` (Firestore trigger, 2 vCPU / 4 GiB) →
   `shotRender.js` (canvas frames + ffmpeg, a port of the ETN prototype) → Storage `shots/{orgId}/` →
-  meter `news_shot` (cost-plus, `shotChargePaise` in `shared/billing.js`) → media library → optional
-  publishing post. A failed video bills nothing.
+  meter `news_shot` (cost-plus, `shotChargePaise` in `shared/billing.js`, unless the org has a fixed
+  `pricing.news_shot` in paise, which wins) → media library → optional publishing post. A failed video bills nothing.
+- **Per-org money knobs (founder 16 Dec 2026, OrcaTek):** `pricing.news_shot` 3600 (₹36 ex-GST a video;
+  the wallet is ex-GST, GST is on the top-up invoice), `walletStopBelowInr` 50 (`walletStopLineInr(org)`;
+  only the shots API and Studio text read it so far; keep it above the org's biggest single charge), and
+  `platformFeeRate` 0 (`platformFeeRateFor(org)`: no 10% fee line on its top-up invoices).
 - **Media library** `mediaItems/{type_id}` is written by the reel and shot workers; older reels via
   `scripts/studio-backfill-media.mjs`.
 

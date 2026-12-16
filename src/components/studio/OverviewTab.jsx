@@ -38,7 +38,8 @@ export default function OverviewTab({ orgId, overview: ov, goTab, tabKeys = [] }
   if (ov.published) cards.push({ key: 'p', label: 'Published this month', value: ov.published.this_month, sub: 'to X, Instagram and YouTube', tab: 'accounts' });
   if (ov.wallet) {
     const bal = ov.wallet.balance_inr;
-    cards.push({ key: 'w', label: 'Wallet balance', value: inr(bal), sub: `Stops new work below ${inr(WALLET_STOP_BELOW_INR)}`, tone: bal < WALLET_STOP_BELOW_INR ? 'bad' : undefined, tab: 'billing' });
+    const stop = ov.wallet.stop_below_inr ?? WALLET_STOP_BELOW_INR;
+    cards.push({ key: 'w', label: 'Wallet balance', value: inr(bal), sub: `Stops new work below ${inr(stop)}`, tone: bal < stop ? 'bad' : undefined, tab: 'billing' });
   }
   if (ov.invoices) {
     const n = ov.invoices.pending;

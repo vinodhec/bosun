@@ -20,6 +20,7 @@ import { PLATFORMS, PLATFORM_NAMES, defaultRateLimit } from '../publish/config.j
 import { invoiceSummary } from '../invoice.js';
 import { generateSourcingSecret } from '../sourcing.js';
 import { FEATURES } from '../features.js';
+import { walletStopLineInr } from '../../shared/billing.js';
 
 export class StudioError extends Error {
   constructor(code, message, details = undefined) { super(message); this.code = code; this.details = details; }
@@ -66,7 +67,7 @@ export const ACTIONS = {
         out.published = { this_month: posts.docs.filter((p) => (toMs(p.data().createdAt) || 0) >= since && ['succeeded', 'partially_failed'].includes(p.data().status)).length };
       }
       if (out.can_see_billing && c.features.billing) {
-        out.wallet = { balance_inr: Number(c.org.balance) || 0 };
+        out.wallet = { balance_inr: Number(c.org.balance) || 0, stop_below_inr: walletStopLineInr(c.org) };
         const inv = await invoicesFor(db, c.orgId);
         const pending = inv.filter((i) => i.dueInr > 0);
         out.invoices = { pending: pending.length, pending_inr: pending.reduce((a, i) => a + i.dueInr, 0), pending_numbers: pending.map((i) => i.number) };
@@ -238,7 +239,7 @@ export const ACTIONS = {
     async run(c, _d, { db }) {
       const inv = await invoicesFor(db, c.orgId);
       return {
-        wallet: { balance_inr: Number(c.org.balance) || 0 },
+        wallet: { balance_inr: Number(c.org.balance) || 0, stop_below_inr: walletStopLineInr(c.org) },
         pending: inv.filter((i) => i.dueInr > 0),
         paid: inv.filter((i) => i.dueInr <= 0).slice(0, 24),
         totals: { invoices: inv.length, pending_inr: inv.reduce((a, i) => a + i.dueInr, 0) },

@@ -2,7 +2,7 @@
 // credited amount as taxable value + 18% GST (see shared/billing.js#gstBreakdown). Pure helpers
 // only — the atomic Firestore reads/writes (counter + invoice doc) live in admin.js so they run
 // inside the same transaction as the credit. Invoices are backend-only writes (cardinal rule).
-import { gstBreakdown, INVOICE_SAC_CODE, OUTPUT_GST_RATE, PLATFORM_FEE_RATE, platformFeeInr } from '../shared/billing.js';
+import { gstBreakdown, INVOICE_SAC_CODE, OUTPUT_GST_RATE, platformFeeRateFor, platformFeeInr } from '../shared/billing.js';
 import { SIGNATURE_DATA_URI } from './signatureAsset.js';
 import { LOGO_DATA_URI } from './logoAsset.js';
 import { invoiceDueInr, paymentStatusOf } from './payments.js';
@@ -96,7 +96,8 @@ export function buyerFromOrg(org) {
 export function buildInvoiceRecord({ org, orgId, creditInr, number, fy, seq, txnId, by, issuedAtMs }) {
   const buyer = buyerFromOrg(org);
   const credit = Math.round(Number(creditInr));
-  const feeInr = platformFeeInr(credit);
+  const feeRate = platformFeeRateFor(org);
+  const feeInr = platformFeeInr(credit, feeRate);
   const gst = gstBreakdown(credit + feeInr, { intraState: buyer.intraState });
   return {
     number, fy, seq,
@@ -119,11 +120,11 @@ export function buildInvoiceRecord({ org, orgId, creditInr, number, fy, seq, txn
         sac: INVOICE_SAC_CODE,
         taxableInr: credit,
       },
-      {
-        description: `Platform fee (${Math.round(PLATFORM_FEE_RATE * 100)}%)`,
+      ...(feeInr > 0 ? [{
+        description: `Platform fee (${Math.round(feeRate * 100)}%)`,
         sac: INVOICE_SAC_CODE,
         taxableInr: feeInr,
-      },
+      }] : []),
     ],
     gstRate: OUTPUT_GST_RATE,
     platformFeeInr: feeInr,                                // the fee line, snapshotted for reporting

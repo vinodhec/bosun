@@ -9,7 +9,7 @@
  * shape are the publishing API's own. docs/CUSTOMER_API.md is the contract.
  */
 import { featureOn } from '../features.js';
-import { blocksNewWork, NEGATIVE_BALANCE_MESSAGE } from '../../shared/billing.js';
+import { blocksNewWork, lowBalanceMessage, walletStopLineInr } from '../../shared/billing.js';
 import { PLATFORMS, PLATFORM_NAMES as NAMES } from '../publish/config.js';
 import { validatePostRequest } from '../publish/validate.js';
 import { listAssets } from './library.js';
@@ -50,7 +50,8 @@ async function shotsCreate(req, res, ctx, h, org) {
         notConnected.map((k) => ({ field: 'publish.targets', message: `${k} is not connected` })));
     }
   }
-  if (blocksNewWork(raw.balance)) return h.fail(res, 402, 'LOW_BALANCE', NEGATIVE_BALANCE_MESSAGE);
+  const stopLine = walletStopLineInr(raw);
+  if (blocksNewWork(raw.balance, stopLine)) return h.fail(res, 402, 'LOW_BALANCE', lowBalanceMessage(stopLine));
   const n = await inFlight(ctx.db, org.id);
   if (n >= LIMITS.IN_FLIGHT) {
     res.set('Retry-After', '60');

@@ -176,7 +176,7 @@ The video stays in your Studio media library (Studio → Media) with its voice, 
 | 400 | `INVALID_JSON` | The body is not JSON. |
 | 400 | `VALIDATION_FAILED` | A field is missing, over a limit or an unknown number; every problem is in `details[]`. |
 | 401 | `UNAUTHORIZED` | Missing, wrong or revoked key. |
-| 402 | `LOW_BALANCE` | Your wallet is below zero; top up in the Studio (Billing). |
+| 402 | `LOW_BALANCE` | Your wallet is below your stop line; top up in the Studio (Billing). |
 | 403 | `FEATURE_DISABLED` | News videos (or, with `publish`, publishing) are not switched on for your organisation. `details[0].message` names the switch. |
 | 404 | `NOT_FOUND` | No such video for your organisation. |
 | 405 | `METHOD_NOT_ALLOWED` | |
@@ -187,9 +187,10 @@ The video stays in your Studio media library (Studio → Media) with its voice, 
 
 ## 5. Price
 
-Each ready video is charged once from your wallet, at cost plus Bosun's margin, including GST. The
-charge depends on the length and the voice and is returned as `charged_inr` and shown in the Studio:
-about **₹2 to ₹4** a video. Numbers 2, 3, 6 and 7 are no longer offered (a request for one is a
+Each ready video is charged once from your wallet at your organisation's agreed price per video
+(GST is on the top-up invoice, not on each video), returned as `charged_inr` and shown in the Studio.
+A new video is refused with `LOW_BALANCE` when the wallet is below your stop line (shown in the
+Studio's Billing tab). Numbers 2, 3, 6 and 7 are no longer offered (a request for one is a
 `voice` field error). Publishing the finished video is not charged separately. A failed video
 costs nothing.
 

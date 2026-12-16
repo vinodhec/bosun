@@ -299,3 +299,15 @@ test('shot price: (TTS + render) × (2 + GST), rounded up; ElevenLabs costs more
   assert.ok(e > 10 * p);
   assert.equal(shotChargePaise({}), 0);
 });
+
+test('worker: a fixed per-org price (pricing.news_shot) wins over cost-plus', async () => {
+  const db = fakeDb();
+  await queuedShot(db);
+  await db.collection(ORGS).doc('orca').set({ pricing: { news_shot: 3600 } }, { merge: true });
+  const w = workerDeps(db);
+  const r = await processShot(w.deps, 'sht_0000000000000001');
+  assert.equal(r.ok, true, r.error);
+  assert.equal(w.settled.length, 1);
+  assert.equal(w.settled[0].pricePaiseOverride, 3600);
+  assert.equal(db.raw(SHOTS, 'sht_0000000000000001').chargedPaise, 3600);
+});

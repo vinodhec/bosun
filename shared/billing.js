@@ -42,8 +42,14 @@ export const INVOICE_SAC_CODE = '998315'; // SaaS / platform access (service, no
 // only the credit lands in the wallet (the fee is platform revenue). It's a taxable supply on the
 // SAME invoice as the credit, so GST is computed ONCE on the combined (credit + fee) taxable base.
 export const PLATFORM_FEE_RATE = 0.10;
-export function platformFeeInr(creditInr) {
-  return Math.round(Number(creditInr || 0) * PLATFORM_FEE_RATE);
+/** This org's top-up fee rate: `organisations/{id}.platformFeeRate` (0–1) when set, else the default.
+ *  OrcaTek is 0 (founder 16 Dec 2026: videos at ₹36 + GST, nothing else charged). */
+export function platformFeeRateFor(org) {
+  const r = org?.platformFeeRate;
+  return typeof r === 'number' && Number.isFinite(r) && r >= 0 && r <= 1 ? r : PLATFORM_FEE_RATE;
+}
+export function platformFeeInr(creditInr, rate = PLATFORM_FEE_RATE) {
+  return Math.round(Number(creditInr || 0) * rate);
 }
 
 /**
@@ -459,8 +465,20 @@ export function canAfford(balanceInr) {
 // billingPaused makes a service FREE, it never lets it run below the line.
 export const WALLET_STOP_BELOW_INR = 700;
 
-export function blocksNewWork(balanceInr) {
-  return (Number(balanceInr) || 0) < WALLET_STOP_BELOW_INR;
+/** This org's stop line: `organisations/{id}.walletStopBelowInr` (whole rupees, ≥ 0) when set, else
+ *  ₹700. Set it only above the org's biggest single charge (OrcaTek: ₹50 against ₹36 a video,
+ *  founder 16 Dec 2026), so the rule above still holds: the wallet never crosses ₹0. */
+export function walletStopLineInr(org) {
+  const v = org?.walletStopBelowInr;
+  return Number.isInteger(v) && v >= 0 ? v : WALLET_STOP_BELOW_INR;
+}
+
+export function blocksNewWork(balanceInr, stopBelowInr = WALLET_STOP_BELOW_INR) {
+  return (Number(balanceInr) || 0) < stopBelowInr;
+}
+
+export function lowBalanceMessage(stopBelowInr = WALLET_STOP_BELOW_INR) {
+  return `Your balance is below ₹${stopBelowInr} — top up to start something new.`;
 }
 
 /** The one customer-facing sentence for that gate (plain words — no billing jargon). */

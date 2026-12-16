@@ -53,7 +53,7 @@ test('overview: tabs from feature switches; billing figures only for managers / 
   assert.deepEqual(m.media, { this_month: 1, total: 2, last_at_ms: NOW - 1000 });
   assert.ok(m.on.includes('shots') && !m.on.includes('sourcing') && !m.on.includes('reels'));
   const o = await own({ action: 'overview' });
-  assert.deepEqual(o.wallet, { balance_inr: 4200 });
+  assert.deepEqual(o.wallet, { balance_inr: 4200, stop_below_inr: 700 });
   assert.deepEqual(o.invoices, { pending: 1, pending_inr: 6490, pending_numbers: ['SW/2026-27/0040'] });
   // MaadiVeedu has no features map: today's lanes stay on, publish stays off.
   const v = await mvu({ action: 'overview' });
