@@ -241,6 +241,15 @@ export const SERVICE_DEFS = {
     kind: 'voice_ai_call',
     label: 'AI call — Gemini usage, cost-plus',
   },
+  // News shots (customer API, POST /api/v1/shots): priced per shot from its own metered TTS, image
+  // and render cost (shared/billing.js shotChargePaise, cost × (2 + GST)), handed in as
+  // pricePaiseOverride by the shot worker; `pricePaise` is only the fallback. Idempotent on the shot id.
+  news_shot: {
+    pricePaise: 0,
+    accrualField: 'newsShotAccrualPaise',
+    kind: 'news_shot',
+    label: 'News shot video — cost-plus',
+  },
   // Buyer background check (handlers/buyerChecks.js). Settled in-process by the batch on a verdict
   // WITH evidence; an "unclear" verdict and the 14-day override review bill nothing. One check
   // settles exactly one of the two lines (deep replaces standard). Idempotent on `${buyerKey}:${checkNo}`.

@@ -1162,3 +1162,43 @@ export function marketingActionAllowed(state, action) {
   if (state === 'degraded') return action === 'weekly_plan';
   return true;
 }
+
+/**
+ * ── News shots (news_shot) — POST /api/v1/shots, the customer API ─────────────────────────────
+ * One rendered 1080×1920 news video (docs/CUSTOMER_API.md). Priced COST-PLUS per shot with the
+ * marketing-agent rule (owner, 2026-11-26 / 2026-12-16): Bosun pays the providers, the customer
+ * pays the cost twice plus GST once on the cost → cost × (2 + 0.18), rounded UP to the paisa.
+ * Cost = the metered parts of THIS shot, each from its own measured quantity:
+ *   tts     — Gemini TTS: input text tokens (~chars/4) at $0.50/M + audio out at 25 tokens/s at
+ *             $10/M (Vertex list, gemini-2.5-flash-preview-tts, checked 2026-12-16);
+ *             ElevenLabs: $0.30 per 1,000 characters (Creator-plan overage, checked 2026-12-16).
+ *   image   — pictures Bosun GENERATES for the shot (none today: customers send image URLs or the
+ *             org's background frames are used) — kept so a generated picture is billed the same way.
+ *   render  — Cloud Functions gen2 compute for the render worker: vCPU-seconds × $0.000024 +
+ *             GiB-seconds × $0.0000025 (Tier 1 list), measured wall-clock × the worker's size.
+ * A failed render bills nothing. Customer UI shows the per-shot charge, never the multiplier.
+ */
+export const SHOT_MULTIPLIER = 2;
+export const SHOT_GEMINI_TTS_USD = { inPerMillion: 0.5, outPerMillion: 10, outTokensPerSec: 25 };
+export const SHOT_ELEVENLABS_USD_PER_1K_CHARS = 0.3;
+export const SHOT_RENDER_USD = { perVcpuSec: 0.000024, perGibSec: 0.0000025 };
+
+/** USD cost of one TTS take: `engine` 'gemini' | 'elevenlabs', `chars` of text sent, `seconds` of audio back. */
+export function shotTtsCostUsd({ engine = 'gemini', chars = 0, seconds = 0 } = {}) {
+  const c = Math.max(0, Number(chars) || 0);
+  if (engine === 'elevenlabs') return (c / 1000) * SHOT_ELEVENLABS_USD_PER_1K_CHARS;
+  const s = Math.max(0, Number(seconds) || 0);
+  return ((c / 4) * SHOT_GEMINI_TTS_USD.inPerMillion + s * SHOT_GEMINI_TTS_USD.outTokensPerSec * SHOT_GEMINI_TTS_USD.outPerMillion) / 1_000_000;
+}
+
+/** USD cost of the render: wall-clock seconds on a worker of `vcpu` CPUs and `gib` GiB. */
+export function shotRenderCostUsd({ seconds = 0, vcpu = 2, gib = 4 } = {}) {
+  const s = Math.max(0, Number(seconds) || 0);
+  return s * (vcpu * SHOT_RENDER_USD.perVcpuSec + gib * SHOT_RENDER_USD.perGibSec);
+}
+
+/** What the customer pays for one shot, in paise (rounded UP): (tts + image + render) × (2 + GST). */
+export function shotChargePaise({ ttsCostUsd = 0, imageCostUsd = 0, renderCostUsd = 0 } = {}, { rate = DEFAULT_USD_TO_INR } = {}) {
+  const cost = [ttsCostUsd, imageCostUsd, renderCostUsd].reduce((a, v) => a + Math.max(0, Number(v) || 0), 0);
+  return Math.ceil(usdToInr(cost * (SHOT_MULTIPLIER + ANTHROPIC_GST_RATE), rate) * 100);
+}
