@@ -221,7 +221,7 @@ export async function costBreakdown(db, orgId, { nowMs = Date.now(), months = 6,
     // Free trial work (r.freeTrial, set by the operator) is listed apart, at ₹0.
     rows.push(r.freeTrial
       ? { key: 'free_trial', label: 'Free trial videos', at, count: r.qty || 1, paise: 0 }
-      : { key: r.service, label: def?.label || r.service, at, count: r.qty || 1, paise: r.waived ? 0 : (r.pricePaise || 0) * (r.qty || 1) });
+      : { key: r.service, label: def?.label || KIND_LABELS[r.service] || r.service, at, count: r.qty || 1, paise: r.waived ? 0 : (r.pricePaise || 0) * (r.qty || 1) });
   }
   const tx = await db.collection('transactions').where('orgId', '==', orgId).where('type', '==', 'debit').get();
   for (const d of tx.docs) {
