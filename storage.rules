@@ -46,8 +46,8 @@ service firebase.storage {
     // it again and MOVES it to studio/{orgId}/... (Admin SDK). Music <= 10 MB, pictures <= 5 MB.
     function memberOf(orgId) {
       return request.auth != null && (
-        (request.auth.token.orgIds != null && (orgId in request.auth.token.orgIds)) ||
-        request.auth.token.orgId == orgId
+        orgId in request.auth.token.get('orgIds', []) ||
+        request.auth.token.get('orgId', null) == orgId
       );
     }
     match /studio-uploads/{orgId}/{userId}/{fileName} {
