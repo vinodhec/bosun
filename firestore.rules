@@ -201,6 +201,33 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Customer Studio (handlers/studio.js, docs/CUSTOMER_STUDIO.md). Members READ their own org's
+    // media library, uploaded music/backgrounds, news shots and activity; every write goes through
+    // the studio callable / workers (Admin SDK), which check membership, role and feature switches.
+    match /mediaItems/{id} {
+      allow read:  if memberOf(resource.data.orgId);
+      allow write: if false;
+    }
+    match /studioAssets/{id} {
+      allow read:  if memberOf(resource.data.orgId);
+      allow write: if false;
+    }
+    match /shotJobs/{id} {
+      allow read:  if memberOf(resource.data.orgId);
+      allow write: if false;
+    }
+    match /studioActivity/{id} {
+      allow read:  if memberOf(resource.data.orgId);
+      allow write: if false;
+    }
+    // Idempotency of POST /api/v1/shots and the operators' audit log: backend only.
+    match /shotIdempotency/{id} {
+      allow read, write: if false;
+    }
+    match /adminAudit/{id} {
+      allow read, write: if false;
+    }
+
     // Default deny everything else.
     match /{document=**} {
       allow read, write: if false;

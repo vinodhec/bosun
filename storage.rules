@@ -41,6 +41,33 @@ service firebase.storage {
       allow read, write: if false;
     }
 
+    // Customer Studio uploads (utils/studio/library.js UPLOAD_RULES mirrors these limits). A member
+    // uploads into their own staging folder for one of their orgs; the studio callable then checks
+    // it again and MOVES it to studio/{orgId}/... (Admin SDK). Music <= 10 MB, pictures <= 5 MB.
+    function memberOf(orgId) {
+      return request.auth != null && (
+        (request.auth.token.orgIds != null && (orgId in request.auth.token.orgIds)) ||
+        request.auth.token.orgId == orgId
+      );
+    }
+    match /studio-uploads/{orgId}/{userId}/{fileName} {
+      allow read: if isOwner(userId) && memberOf(orgId);
+      allow write: if isOwner(userId) && memberOf(orgId) && request.resource != null && (
+        (request.resource.contentType.matches('audio/(mpeg|mp3|mp4|x-m4a|aac|wav|x-wav)') && request.resource.size <= 10 * 1024 * 1024) ||
+        (request.resource.contentType.matches('image/(jpeg|png|webp)') && request.resource.size <= 5 * 1024 * 1024)
+      );
+    }
+    // studio/{orgId}/... (filed music, backgrounds, brand logo) and shots/{orgId}/... (finished news
+    // videos): Admin SDK writes, served by download-token URLs. Members may read their own org's.
+    match /studio/{orgId}/{allPaths=**} {
+      allow read: if memberOf(orgId);
+      allow write: if false;
+    }
+    match /shots/{orgId}/{allPaths=**} {
+      allow read: if memberOf(orgId);
+      allow write: if false;
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }
