@@ -1,0 +1,22 @@
+{
+  "orgId": "K31ehgv9HQct44al1r1f",
+  "note": "Orcatek Solutions (ETN, Erithazhal news). Music 50/51 are the client's own tracks; files live outside the repo.",
+  "features": ["studio", "media", "voices", "backgrounds", "apiKeys", "publish", "shots", "billing", "team"],
+  "voices": { "female": 4, "male": 5, "default": "female" },
+  "brand": {
+    "name": "Erithazhal - ETN News",
+    "followLines": ["எரிதழல் செய்திகளை", "ஃபாலோ செய்யுங்கள்"],
+    "followSpoken": "மேலும் செய்திகளுக்கு, எரிதழல் செய்திகளை ஃபாலோ செய்யுங்கள்.",
+    "followSpokenEn": "For more news, follow Erithazhal ETN News.",
+    "followButton": "FOLLOW",
+    "sectionLabel": "செய்திகள்",
+    "sectionLabelEn": "NEWS",
+    "breakingLabel": "BREAKING NEWS"
+  },
+  "logoFile": "/home/ec2-user/lockd/state/etn_shots_20261215/etn_logo.png",
+  "music": [
+    { "number": 50, "name": "ETN track 50", "file": "/home/ec2-user/lockd/state/etn_shots_20261215/music/etn_music_1837_50.mpeg" },
+    { "number": 51, "name": "ETN track 51", "file": "/home/ec2-user/lockd/state/etn_shots_20261215/music/etn_music_1837_51.mpeg" }
+  ],
+  "defaults": { "music": { "default": 50, "breakingDefault": 51 } }
+}

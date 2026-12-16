@@ -1,0 +1,6 @@
+{
+  "orgId": "q0u3BNn2Hy7CowRYEilC",
+  "note": "MaadiVeedu. Voice 1 (Kore) is what every reel used so far; keep it as the default female so nothing changes.",
+  "features": ["reels", "sourcing", "media", "billing", "team", "studio", "voices"],
+  "voices": { "female": 1, "default": "female" }
+}
