@@ -239,7 +239,7 @@ export const SERVICE_DEFS = {
     pricePaise: 0,
     accrualField: 'voiceAiAccrualPaise',
     kind: 'voice_ai_call',
-    label: 'AI call — Gemini usage, cost-plus',
+    label: 'AI call — per call',
   },
   // News shots (customer API, POST /api/v1/shots): priced per shot from its own metered TTS, image
   // and render cost (shared/billing.js shotChargePaise, cost × (2 + GST)), handed in as

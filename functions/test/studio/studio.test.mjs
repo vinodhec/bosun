@@ -181,6 +181,7 @@ test('billing and cost breakdown: invoice viewers and managers only; by service 
   await meter('m5', 'news_shot', 1500, Date.UTC(2025, 0, 1)); // outside the window
   await meter('m6', 'news_shot', 3600, NOW - 2500, { waived: true, freeTrial: true }); // a free trial video
   await db.collection('transactions').doc('t1').set({ orgId: 'orca', type: 'debit', kind: 'sourcing', amount: 35.5, count: 3, description: 'Sourcing run (3 listings)', createdAt: NOW - 5000 });
+  await db.collection('transactions').doc('t3').set({ orgId: 'orca', type: 'debit', kind: 'design', amount: 0, createdAt: NOW - 5000 }); // no description: plain name, not the raw kind
   await db.collection('transactions').doc('t2').set({ orgId: 'orca', type: 'debit', kind: 'reel_photo', amount: 25, createdAt: NOW - 5000 }); // already in the meter log
   await assert.rejects(mem({ action: 'billing' }), (e) => e.details?.code === 'BILLING_ONLY');
   const b = await fin({ action: 'billing' });
@@ -192,6 +193,8 @@ test('billing and cost breakdown: invoice viewers and managers only; by service 
   assert.deepEqual([shots.count, shots.paise], [2, 3200]);
   assert.deepEqual(c.services.find((s) => s.key === 'reel_photo').count, 2);
   assert.ok(c.services.every((s) => !/cost-plus/i.test(s.label)));
+  assert.equal(c.services.find((s) => s.key === 'sourcing').label, 'Property sourcing — leads found');
+  assert.equal(c.services.find((s) => s.key === 'design').label, 'Design work');
   const trial = c.services.find((s) => s.key === 'free_trial');
   assert.deepEqual([trial.label, trial.count, trial.paise], ['Free trial videos', 1, 0]);
   assert.deepEqual(c.by_month.map((m) => [m.month, m.total_paise]), [['2026-12', 1500 + 1700 + 2500 + 3550]]);

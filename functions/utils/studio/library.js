@@ -193,6 +193,21 @@ export const monthKey = (ms) => new Date(ms + IST_MS).toISOString().slice(0, 7);
  * amounts are what was charged; a line with no price shows its count and ₹0.
  * @returns {{ months: string[], services: {key,label,count,paise}[], byMonth: {month, total_paise, services: {key,count,paise}[]}[], total_paise }}
  */
+// Plain names for ledger-only kinds (debits written without a meter row). These are the customer's
+// own charges; the names never mention our cost or how the price is made (founder 16 Dec 2026).
+export const KIND_LABELS = {
+  sourcing: 'Property sourcing — leads found',
+  project_sourcing: 'Project sourcing — projects found',
+  conversion_popup: 'Website conversion pop-ups',
+  lead_brief: 'Lead call-brief',
+  initial: 'New feature — first build',
+  new_scope: 'Feature change — added scope',
+  design: 'Design work',
+  admin_adjustment: 'One-off work',
+  marketing_agent: 'Marketing agent',
+  selfpost_compose: 'Self-post message composition',
+};
+
 export async function costBreakdown(db, orgId, { nowMs = Date.now(), months = 6, sinceMs = null } = {}) {
   const since = sinceMs ?? (() => { const d = new Date(nowMs + IST_MS); d.setUTCDate(1); d.setUTCHours(0, 0, 0, 0); d.setUTCMonth(d.getUTCMonth() - (months - 1)); return d.getTime() - IST_MS; })();
   const meterKinds = new Set(Object.values(SERVICE_DEFS).map((d) => d.kind));
@@ -214,7 +229,7 @@ export async function costBreakdown(db, orgId, { nowMs = Date.now(), months = 6,
     if (meterKinds.has(r.kind)) continue; // already counted from the meter log, at the event price
     const at = toMs(r.createdAt);
     if (at == null || at < since) continue;
-    rows.push({ key: r.kind || 'other', label: r.description ? String(r.description).split(' (')[0].slice(0, 60) : (r.kind || 'Other'), at, count: r.count || 1, paise: Math.round((r.amount || 0) * 100) });
+    rows.push({ key: r.kind || 'other', label: KIND_LABELS[r.kind] || (r.description ? String(r.description).split(' (')[0].slice(0, 60) : (r.kind || 'Other')), at, count: r.count || 1, paise: Math.round((r.amount || 0) * 100) });
   }
   const services = new Map();
   const byMonth = new Map();
