@@ -19,6 +19,7 @@
  */
 import { encryptJson, decryptJson } from './crypto.js';
 import { PLATFORMS } from './config.js';
+import { featureOn } from '../features.js';
 
 export const ORGS = 'organisations';
 export const ORG_SECRETS = 'orgSecrets';
@@ -33,10 +34,11 @@ export async function getOrg(db, orgId) {
   const snap = await db.collection(ORGS).doc(orgId).get();
   if (!snap.exists) return null;
   const d = snap.data();
-  return { id: orgId, name: d.name || orgId, publish: d.publish || {} };
+  return { id: orgId, name: d.name || orgId, publish: d.publish || {}, features: d.features || null };
 }
 
-export const isPublishEnabled = (org) => !!org && org.publish?.enabled === true;
+/** Publishing is the `publish` feature (utils/features.js); publish.enabled still counts for orgs without it. */
+export const isPublishEnabled = (org) => !!org && featureOn(org, 'publish');
 
 /** Non-secret publish summary of an org, for the admin API. */
 export function publishSummary(org) {
@@ -49,7 +51,7 @@ export function publishSummary(org) {
     accounts[k] = a ? { connected: !!a.connected, username: a.username || null, needs_reconnect: !!a.needsReconnect } : { connected: false };
   }
   return {
-    org_id: org.id, name: org.name, publish_enabled: p.enabled === true,
+    org_id: org.id, name: org.name, publish_enabled: isPublishEnabled(org),
     rate_limit_per_minute: p.rateLimitPerMinute || null, apps, accounts,
   };
 }
@@ -57,13 +59,13 @@ export function publishSummary(org) {
 /** Every organisation with its publish summary, by name (mirrors adminListOrgs). */
 export async function listOrgs(db) {
   const snap = await db.collection(ORGS).orderBy('name').get();
-  return snap.docs.map((d) => publishSummary({ id: d.id, name: d.data().name || d.id, publish: d.data().publish || {} }));
+  return snap.docs.map((d) => publishSummary({ id: d.id, name: d.data().name || d.id, publish: d.data().publish || {}, features: d.data().features || null }));
 }
 
 /** Turn publishing on/off and/or set the org's default per-key rate limit. Org must exist. */
 export async function setPublishSettings(db, orgId, { enabled, rateLimitPerMinute }, nowMs) {
   const patch = { 'publish.updatedAt': nowMs };
-  if (typeof enabled === 'boolean') patch['publish.enabled'] = enabled;
+  if (typeof enabled === 'boolean') { patch['publish.enabled'] = enabled; patch['features.publish'] = enabled; }
   if (rateLimitPerMinute !== undefined) patch['publish.rateLimitPerMinute'] = rateLimitPerMinute;
   await db.collection(ORGS).doc(orgId).update(patch);
 }

@@ -23,6 +23,7 @@ const getPath = (obj, dotted) => dotted.split('.').reduce((o, k) => (o == null ?
 
 export function fakeDb() {
   const docs = new Map(); // "coll/id" → data
+  let autoId = 0;
   function docRef(coll, id) {
     const path = `${coll}/${id}`;
     const ref = {
@@ -50,9 +51,12 @@ export function fakeDb() {
           rows = rows.filter(({ d }) => {
             const x = getPath(d, f);
             if (op === '==') return x === v;
+            if (op === 'array-contains') return Array.isArray(x) && x.includes(v);
+            if (op === 'in') return v.includes(x);
             if (typeof x !== typeof v || x === null) return false;
             if (op === '<=') return x <= v;
             if (op === '<') return x < v;
+            if (op === '>=') return x >= v;
             if (op === '>') return x > v;
             throw new Error(`op ${op}`);
           });
@@ -66,7 +70,11 @@ export function fakeDb() {
   }
   return {
     docs,
-    collection: (coll) => ({ doc: (id) => docRef(coll, id), ...query(coll) }),
+    collection: (coll) => ({
+      doc: (id) => docRef(coll, id ?? `auto${(autoId += 1)}`),
+      async add(data) { const ref = docRef(coll, `auto${(autoId += 1)}`); await ref.set(data); return ref; },
+      ...query(coll),
+    }),
     async runTransaction(fn) {
       return fn({
         get: (ref) => ref.get(),

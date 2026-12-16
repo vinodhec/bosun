@@ -10,7 +10,7 @@
     "sync": "bash ../scripts/sync-shared.sh",
     "serve": "npm run sync && firebase emulators:start --only functions,firestore,auth",
     "deploy": "firebase deploy --only functions",
-    "test": "node --test test/publish/*.test.mjs test/studio/*.test.mjs"
+    "test": "bash ../scripts/sync-shared.sh >/dev/null && node --test test/publish/*.test.mjs test/studio/*.test.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.98.0",

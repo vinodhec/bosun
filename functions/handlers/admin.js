@@ -4,6 +4,8 @@ import { getAuth } from 'firebase-admin/auth';
 import { getUsdToInrRate } from '../utils/fxRate.js';
 import { applyFixAward, applyShipAward, emptyMember } from '../utils/gamification.js';
 import { requireAdmin } from '../utils/admin.js';
+import { newOrgFeatures, featureRows } from '../utils/features.js';
+import { setOrgFeature, setUserOrgRole, AdminOpError } from '../utils/studio/adminOps.js';
 import { renderInvoiceHtml, invoiceSummary, buildServiceInvoiceRecord, shareUrlFor, shareMessageFor, duesUrlFor, duesMessageFor } from '../utils/invoice.js';
 import { receivablesSummary, paymentSummary } from '../utils/payments.js';
 import { recordPayment, deletePayment } from '../utils/receivables.js';
@@ -26,8 +28,32 @@ export const adminCreateOrg = onCall({ region: REGION }, async (request) => {
   if (!name) throw new HttpsError('invalid-argument', 'Organisation name required.');
   const db = getFirestore();
   const ref = db.collection('organisations').doc();
-  await ref.set({ name, balance: 0, createdAt: FieldValue.serverTimestamp() });
+  // A new org starts with the Studio, media library, billing and team on; everything else is
+  // switched on per customer from the Admin page (utils/features.js).
+  await ref.set({ name, balance: 0, createdAt: FieldValue.serverTimestamp(), features: newOrgFeatures() });
   return { orgId: ref.id, name };
+});
+
+const adminOp = async (fn) => {
+  try { return await fn(); } catch (e) {
+    if (e instanceof AdminOpError) throw new HttpsError(e.code, e.message);
+    throw e;
+  }
+};
+
+// Switch one feature on/off for one org, live (Admin page "Org features"). Audited.
+export const adminSetOrgFeature = onCall({ region: REGION }, async (request) => {
+  const by = requireAdmin(request);
+  const d = request.data || {};
+  return adminOp(() => setOrgFeature(getFirestore(), { orgId: String(d.orgId ?? ''), key: String(d.key ?? ''), on: d.on, by }));
+});
+
+// Make a member an owner/admin of one org (or back to member). Managers can create access keys,
+// enter platform credentials, connect accounts, set defaults and delete library items. Audited.
+export const adminSetUserOrgRole = onCall({ region: REGION }, async (request) => {
+  const by = requireAdmin(request);
+  const d = request.data || {};
+  return adminOp(() => setUserOrgRole(getFirestore(), { uid: String(d.uid ?? ''), orgId: String(d.orgId ?? ''), role: String(d.role ?? ''), by }));
 });
 
 export const adminAddCredits = onCall({ region: REGION }, async (request) => {
@@ -461,6 +487,7 @@ export const adminListOrgs = onCall({ region: REGION }, async (request) => {
       billing: d.data().billing || null, // GST buyer profile (see adminSetOrgBilling); null = unset.
       autoTopUp: d.data().autoTopUp || null,           // credit-line config (adminSetAutoTopUp)
       autoTopUpState: d.data().autoTopUpState || null, // outstanding auto invoices + month count
+      features: featureRows(d.data()), // per-org feature switches (utils/features.js)
       // Non-secret Figma connection status (handle only — never the token).
       figma: d.data().figma?.connected
         ? { connected: true, handle: d.data().figma.handle || '', email: d.data().figma.email || '' }
@@ -538,6 +565,7 @@ export const adminListUsers = onCall({ region: REGION }, async (request) => {
       email: d.data().email ?? null,
       canDeployProd: d.data().canDeployProd === true,
       canViewInvoices: d.data().canViewInvoices === true,
+      orgRole: ['owner', 'admin'].includes(d.data().orgRoles?.[orgId]) ? d.data().orgRoles[orgId] : 'member',
       orgIds: Array.isArray(d.data().orgIds) ? d.data().orgIds : (d.data().orgId ? [d.data().orgId] : []),
     }))
     .sort((a, b) => (a.email || '').localeCompare(b.email || ''));

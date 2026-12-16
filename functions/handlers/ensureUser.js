@@ -18,7 +18,11 @@ export const ensureUser = onCall({ region: 'asia-south1' }, async (request) => {
       role: 'member',
       orgId: null,
       createdAt: FieldValue.serverTimestamp(),
+      lastSeenAt: FieldValue.serverTimestamp(),
     });
+  } else {
+    // "Last seen" on the Studio's Team tab. Best effort: a failed stamp never blocks sign-in.
+    await ref.update({ lastSeenAt: FieldValue.serverTimestamp() }).catch(() => {});
   }
   return { ok: true };
 });

@@ -31,6 +31,9 @@ export {
   adminSetOrgApproval,
   adminSetOrgBilling,
   adminSetAutoTopUp,
+  // Per-org feature switches and member roles (Studio; utils/features.js, utils/studio/adminOps.js).
+  adminSetOrgFeature,
+  adminSetUserOrgRole,
   adminListUsers,
   adminSetUserDeploy,
   adminQuoteTask,
