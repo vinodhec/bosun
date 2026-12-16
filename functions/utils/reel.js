@@ -40,6 +40,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { getStorage } from 'firebase-admin/storage';
 import { geminiClient, generateJson, GEMINI_FLASH_LITE } from './gemini.js';
+import { synthesize } from './studio/tts.js';
 
 const execFileP = promisify(execFile);
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -223,28 +224,20 @@ export async function writeScript(listing, locale, photoCount) {
  * reads it with `-f s16le -ar 24000 -ac 1`. Returns null on any failure — the reel goes out silent
  * rather than not at all.
  */
-export async function synthVoice(text, locale) {
-  const ai = geminiClient();
-  if (!ai || !text) return null;
+export const KORE = { number: 1, name: 'Kore', engine: 'gemini', voiceId: 'Kore' };
+export async function synthVoice(text, locale, voice = null) {
+  if (!text) return null;
   const direction = locale === 'ta'
     ? 'Read this in natural Tamil, warmly, like a friendly property host, at an easy pace: '
     : 'Read this warmly, like a friendly property host, at an easy pace: ';
+  let v = voice || KORE;
+  if (v.engine === 'elevenlabs' && !process.env.ELEVENLABS_API_KEY) v = KORE;
   try {
-    const resp = await ai.models.generateContent({
-      model: TTS_MODEL,
-      contents: direction + text,
-      config: {
-        responseModalities: ['AUDIO'],
-        speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } },
-      },
-    });
-    const part = resp.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data);
-    if (!part) return null;
-    const mime = String(part.inlineData.mimeType || '');
-    const rate = Number((mime.match(/rate=(\d+)/) || [])[1]) || 24000;
-    return { pcm: Buffer.from(part.inlineData.data, 'base64'), sampleRate: rate };
+    const out = await synthesize({ voice: v, text, direction });
+    return { pcm: out.pcm, sampleRate: out.sampleRate, voice: { number: v.number ?? null, name: v.name || v.voiceId } };
   } catch (e) {
-    console.error('reel:tts:err', String(e?.message || e).slice(0, 300));
+    console.error('reel:tts:err', v.voiceId, String(e?.message || e).slice(0, 300));
+    if (v !== KORE && v.engine === 'elevenlabs') return synthVoice(text, locale, KORE);
     return null;
   }
 }
@@ -526,7 +519,7 @@ function withUtm(url) {
  * @param {string} p.dir       scratch directory (caller cleans up)
  * @param {function} [p.log]
  */
-export async function buildReel({ listing, style = 'photo', locale = 'en', site = {}, dir, log = () => {} }) {
+export async function buildReel({ listing, style = 'photo', locale = 'en', site = {}, dir, log = () => {}, voice: voicePick = null }) {
   const t0 = Date.now();
   const siteName = String(site.name || 'MaadiVeedu').slice(0, 40);
   let siteHost = 'maadiveedu.com';
@@ -545,7 +538,7 @@ export async function buildReel({ listing, style = 'photo', locale = 'en', site 
     writeScript(listing, locale, photos.length).catch((e) => { log('script fallback', e.message); return { ...fallbackScript(listing, locale, photos.length), source: 'fallback' }; }),
     wantHero ? veoHeroClip(photos[0], listing).then((buf) => ({ buf })).catch((e) => ({ error: String(e.message || e) })) : Promise.resolve(null),
   ]);
-  const voice = await synthVoice(script.voiceover, locale);
+  const voice = await synthVoice(script.voiceover, locale, voicePick);
   log(`script:${script.source} voice:${voice ? Math.round(voice.pcm.length / voice.sampleRate / 2) + 's' : 'none'} hero:${hero ? (hero.buf ? 'ok' : hero.error) : 'n/a'}`);
 
   // Overlays.
@@ -606,6 +599,7 @@ export async function buildReel({ listing, style = 'photo', locale = 'en', site 
     photos: photos.length,
     script: { source: script.source, hook: script.hook, voiceover: script.voiceover, captions: script.captions, cta: script.cta },
     voiced: !!voice,
+    voiceUsed: voice?.voice || null,
     ms: Date.now() - t0,
   };
 }

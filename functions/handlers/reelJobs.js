@@ -39,6 +39,9 @@ import { verifyCustomerSignature, logReject } from '../utils/customerAuth.js';
 import { settleMetered } from '../utils/meter.js';
 import { blocksNewWork } from '../shared/billing.js';
 import { buildReel, uploadReel, makeScratchDir, MAX_PHOTOS } from '../utils/reel.js';
+import { featureOn } from '../utils/features.js';
+import { resolveSelection } from '../utils/studio/catalogue.js';
+import { recordMedia } from '../utils/studio/library.js';
 
 const REGION = 'asia-south1';
 export const JOBS = 'reelJobs';
@@ -174,7 +177,7 @@ export const reelJobs = onRequest(
       // ── create ────────────────────────────────────────────────────────────────────────────
       if (!orgSnap.exists) { res.status(403).json({ error: 'unknown org' }); return; }
       const org = orgSnap.data();
-      if (org.reel?.enabled === false) {
+      if (org.reel?.enabled === false || !featureOn(org, 'reels')) {
         logReject('reelJobs', { orgId, status: 403, reason: 'reels-disabled-for-org' });
         res.status(403).json({ error: 'REELS_DISABLED' });
         return;
@@ -192,6 +195,17 @@ export const reelJobs = onRequest(
         res.status(400).json({ error: listing.images.length ? 'listing.id required' : 'NO_PHOTOS' });
         return;
       }
+      // Voice: "male" | "female" | a Studio voice number; absent = the org's default voice
+      // (organisations/{orgId}.studio.voices; MaadiVeedu's default female is 1, Kore, the voice
+      // every reel used before the Studio). Reels speak through Gemini; an ElevenLabs voice falls
+      // back to Kore when that engine is not configured for the reel worker.
+      const sel = resolveSelection({ voice: body.voice }, { studio: org.studio || {}, assets: [], fields: ['voice'] });
+      if (!sel.ok) {
+        logReject('reelJobs', { orgId, status: 400, reason: 'bad-voice', extra: { voice: String(body.voice).slice(0, 20) } });
+        res.status(400).json({ error: 'BAD_VOICE', details: sel.errors });
+        return;
+      }
+      const voice = { number: sel.voice.number, name: sel.voice.name, engine: sel.voice.engine, voiceId: sel.voice.voiceId };
       if (style === 'animated' && !rb) {
         logReject('reelJobs', { orgId, status: 403, reason: 'animated-needs-signed-in-user' });
         res.status(403).json({ error: 'SIGN_IN_REQUIRED' });
@@ -245,7 +259,7 @@ export const reelJobs = onRequest(
       const jobRef = db.collection(JOBS).doc();
       const now = Date.now();
       const job = {
-        orgId, conversationId: conversationId || null, style, styleDelivered: null, locale, listing, requestedBy: rb, site,
+        orgId, conversationId: conversationId || null, style, styleDelivered: null, locale, listing, requestedBy: rb, site, voice,
         status: 'queued', attempts: 0, videoUrl: '', posterUrl: '', durationSec: 0, error: null, errorPublic: null,
         chargedInr: 0, service: null,
         createdAt: FieldValue.serverTimestamp(), createdAtMs: now, startedAt: null, finishedAt: null,
@@ -302,7 +316,7 @@ export const processReelJob = onDocumentCreated(
     const dir = await makeScratchDir(`reel-${jobId}-`);
     const log = (...a) => console.log('reel:', jobId, ...a);
     try {
-      const built = await buildReel({ listing, style, locale, site, dir, log });
+      const built = await buildReel({ listing, style, locale, site, dir, log, voice: job.voice || null });
       const { videoUrl, posterUrl } = await uploadReel({ orgId, jobId, videoPath: built.videoPath, posterPath: built.posterPath });
 
       // Bill what was DELIVERED: an animated ask that fell back to photos is a photo reel.
@@ -331,6 +345,13 @@ export const processReelJob = onDocumentCreated(
         ref.update(done),
         latestRef.set({ status: 'ready', videoUrl, posterUrl, styleDelivered: built.styleDelivered, atMs: Date.now() }, { merge: true }),
       ]);
+      // The org's Studio media library (best effort: the reel is delivered either way).
+      await recordMedia(db, {
+        orgId, kind: 'reel', title: listing.title || listing.id, createdAtMs: job.createdAtMs || Date.now(),
+        durationSec: built.durationSec, voice: built.voiced ? built.voiceUsed : null, chargedPaise: Math.round((charged || 0) * 100),
+        url: videoUrl, thumbnailUrl: posterUrl, source: { type: 'reel', id: jobId },
+        tags: { style: built.styleDelivered, locale, listingId: listing.id },
+      }).catch((e) => console.error('reelJobs:media:err', jobId, e?.message || e));
       console.log('reelJobs:ready', orgId, JSON.stringify({ jobId, listingId: listing.id, style, styleDelivered: built.styleDelivered, fallback: built.fallbackReason, durationSec: built.durationSec, photos: built.photos, voiced: built.voiced, charged, waived, ms: Date.now() - t0 }));
     } catch (e) {
       const msg = String(e?.message || e).slice(0, 400);
