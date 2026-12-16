@@ -140,9 +140,17 @@ async function readAll(stream) {
 
 /**
  * Make sure every media item (and the thumbnail) of a post is in our bucket. Idempotent: items that
- * already carry a storagePath are left alone. Returns { media, thumbnail } to persist on the post.
+ * already carry a storagePath are left alone. Returns { media, thumbnail, thumbnailError } to
+ * persist on the post.
+ *
+ * Thumbnails (utils/publish/thumbnail.js): the client's `thumbnail_url` always wins. Without one, a
+ * video post bound for YouTube or Instagram gets an auto thumbnail from `thumbs.make` unless the
+ * request said `auto_thumbnail: false`. A thumbnail that cannot be made never fails the post; the
+ * reason is kept as `thumbnailError`. The video's size and length are recorded on its media item
+ * (`thumbs.probe`) so YouTube can tell a Short (whose custom thumbnail must wait for processing).
+ * Instagram's Reel cover must be a JPEG, so a PNG/WebP client thumbnail gets a JPEG copy.
  */
-export async function ensureMediaCopied({ fetch, bucket, post, convert = toJpeg }) {
+export async function ensureMediaCopied({ fetch, bucket, post, convert = toJpeg, thumbs = null }) {
   const base = `publish-media/${post.orgId}/${post.id}`;
   const media = [];
   for (const [i, m] of post.media.entries()) {
@@ -156,10 +164,41 @@ export async function ensureMediaCopied({ fetch, bucket, post, convert = toJpeg 
     media.push(item);
   }
   let thumbnail = post.thumbnail || null;
+  let thumbnailError = null;
   if (post.thumbnailUrl && !thumbnail?.storagePath) {
     thumbnail = { url: post.thumbnailUrl, type: 'image', ...(await copyToStorage({ fetch, bucket, url: post.thumbnailUrl, type: 'image', pathBase: `${base}/thumbnail` })) };
   }
-  return { media, thumbnail };
+  const vi = media.findIndex((m) => m.type === 'video');
+  const wantsCover = !!(post.routing?.youtube?.run || post.routing?.instagram?.run);
+  if (vi >= 0 && wantsCover && thumbs) {
+    const video = media[vi];
+    if (!thumbnail && post.autoThumbnail !== false && thumbs.make) {
+      try {
+        const t = await thumbs.make(post, video);
+        const w = await writeObject(bucket, `${base}/thumbnail.auto.jpg`, Readable.from([t.jpeg]), 'image/jpeg', MAX_BYTES.image);
+        thumbnail = { type: 'image', auto: true, width: t.width, height: t.height, offsetSec: t.offsetSec, ...w };
+        media[vi] = { ...video, width: t.video.width, height: t.video.height, durationSec: t.durationSec };
+      } catch (e) {
+        thumbnailError = `auto thumbnail not made: ${String(e?.message || e).slice(0, 200)}`;
+      }
+    }
+    if (!media[vi].width && thumbs.probe) {
+      try {
+        const p = await thumbs.probe(media[vi]);
+        media[vi] = { ...media[vi], width: p.width, height: p.height, durationSec: p.durationSec };
+      } catch { /* only used to tell a Short; YouTube then sets the thumbnail at once */ }
+    }
+  }
+  if (thumbnail && post.routing?.instagram?.kind === 'reel' && post.routing.instagram.run && thumbnail.contentType !== 'image/jpeg' && !thumbnail.igUrl) {
+    try {
+      const jpeg = await convert(await readAll(bucket.file(thumbnail.storagePath).createReadStream()));
+      const ig = await writeObject(bucket, `${base}/thumbnail.ig.jpg`, Readable.from([jpeg]), 'image/jpeg', MAX_BYTES.image);
+      thumbnail = { ...thumbnail, igUrl: ig.publicUrl, igBytes: ig.bytes, igStoragePath: ig.storagePath };
+    } catch (e) {
+      thumbnailError = `Instagram cover not made: ${String(e?.message || e).slice(0, 200)}`;
+    }
+  }
+  return { media, thumbnail, thumbnailError };
 }
 
 export const openFromBucket = (bucket) => (item) => bucket.file(item.storagePath).createReadStream();

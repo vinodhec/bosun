@@ -32,7 +32,8 @@ apps). You never send platform tokens.
 | `description` | string | no | YouTube | |
 | `tags` | array of strings | no | YouTube | A leading `#` is removed. |
 | `media` | array of `{ "url", "type": "image" \| "video" }` | no | all | Public **https** URLs we can download. Either 1–10 images, or exactly 1 video. |
-| `thumbnail_url` | https URL | no | YouTube | Only with a video. JPEG/PNG, ≤ 2 MB. |
+| `thumbnail_url` | https URL | no | YouTube, Instagram | Only with a video. JPEG/PNG, ≤ 8 MB. Yours always wins over ours. Leave it out and we make one (see §3, "Thumbnails"). |
+| `auto_thumbnail` | boolean, default `true` | no | YouTube, Instagram | `false`: make no thumbnail when you send none (YouTube and Instagram then pick a frame themselves). |
 | `publish_at` | ISO 8601 time **with timezone** | no | all | Schedule. Leave out to publish now. Example `2026-12-20T18:30:00+05:30`. |
 
 We first copy your media to our storage (so your URL only has to work for a few minutes after the
@@ -123,8 +124,24 @@ Suggested polling: every 10–30 s for a few minutes after creating; videos take
 YouTube details: with `publish_at`, the video is uploaded at once as **private** and YouTube makes it
 public at `publish_at` (status `scheduled`); without it, it is **public** immediately. A **vertical
 video of 3 minutes or less becomes a YouTube Short automatically**; there is nothing extra to send.
-`thumbnail_url` is set as the custom thumbnail (the channel must be allowed custom thumbnails; if not,
-the video still publishes and you get a `warning`).
+The thumbnail (yours or ours, below) is set as the custom thumbnail (the channel must be allowed custom
+thumbnails; if not, the video still publishes and you get a `warning`). For a **Short**, YouTube only
+applies a custom thumbnail once it has finished processing the video, so we upload, then wait about
+4 minutes and set it: during that wait `youtube` shows `processing` with `post_id` and `url` already
+filled in, then turns `published` (or `scheduled`).
+
+**Thumbnails.** For a video post going to YouTube or Instagram:
+
+- you send `thumbnail_url` → we use yours, unchanged (Instagram needs a JPEG cover, so a PNG gets a JPEG copy);
+- you send none → we make one: a frame from about a fifth of the way in (never a black or blank
+  frame; we try later points if it is), with your `title` (or the first line of `caption`) written on
+  it in your organisation's style (Tamil is supported), 1080×1920 for a vertical video and 1280×720
+  otherwise;
+- you send `"auto_thumbnail": false` → none; the platforms choose a frame.
+
+It is used as the YouTube custom thumbnail and as the Instagram Reel cover. `GET /posts/{id}` shows it
+as `"thumbnail": { "url": "...", "source": "auto" | "yours" }`; if ours could not be made the video
+still publishes and the post carries `thumbnail_warning`.
 
 Scheduling: X and Instagram have no scheduling in their APIs, so we hold those posts and publish them
 at `publish_at` (within about a minute). Until then they show `waiting`.

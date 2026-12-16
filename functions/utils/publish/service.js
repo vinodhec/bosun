@@ -17,6 +17,8 @@ import { makeTokenStore } from './tokens.js';
 import { getAppCredentials, getOrg, isPublishEnabled, mirrorAccount } from './orgs.js';
 import { PlatformError } from './http.js';
 import { ensureMediaCopied, openFromBucket } from './media.js';
+import { makeAutoThumbnail, probeVideo, thumbnailTitle } from './thumbnail.js';
+import { studioStyle } from '../studio/style.js';
 import * as X from './x.js';
 import * as YT from './youtube.js';
 import * as IG from './instagram.js';
@@ -96,6 +98,8 @@ export function toApi(id, d) {
     publish_at: iso(d.publishAtMs),
     ...(d.heldReason ? { held_reason: d.heldReason } : {}),
     targets: d.targets,
+    ...(d.thumbnail?.publicUrl ? { thumbnail: { url: d.thumbnail.publicUrl, source: d.thumbnail.auto ? 'auto' : 'yours' } } : {}),
+    ...(d.thumbnailError ? { thumbnail_warning: d.thumbnailError } : {}),
     platforms,
   };
 }
@@ -227,12 +231,31 @@ export function makeTokens({ db, fetch, env, now = Date.now }) {
 }
 
 /** Everything processPost needs, for production. */
-export function runnerDeps({ db, bucket, fetch, env, now = Date.now, log }) {
+/**
+ * Auto-thumbnail wiring: ffmpeg reads the copied video from its download URL; the style comes from
+ * the org's Studio (default background palette, brand name, PNG frame).
+ */
+export function publishThumbs({ db, bucket }) {
+  const readAsset = async (storagePath) => {
+    const parts = [];
+    for await (const c of bucket.file(storagePath).createReadStream()) parts.push(Buffer.from(c));
+    return Buffer.concat(parts);
+  };
+  return {
+    make: async (post, video) => {
+      const style = await studioStyle(db, post.orgId, { readAsset }).catch(() => ({}));
+      return makeAutoThumbnail({ source: video.publicUrl, title: thumbnailTitle(post), style });
+    },
+    probe: (video) => probeVideo(video.publicUrl),
+  };
+}
+
+export function runnerDeps({ db, bucket, fetch, env, now = Date.now, log, thumbs = null }) {
   return {
     db, fetch, now, log,
     tokens: makeTokens({ db, fetch, env, now }),
     publishers: PUBLISHERS,
-    ensureMedia: (post) => ensureMediaCopied({ fetch, bucket, post }),
+    ensureMedia: (post) => ensureMediaCopied({ fetch, bucket, post, thumbs: thumbs || publishThumbs({ db, bucket }) }),
     open: openFromBucket(bucket),
     isEnabled: async (orgId) => isPublishEnabled(await getOrg(db, orgId)),
   };

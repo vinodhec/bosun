@@ -3,9 +3,16 @@
  * protocol, plus thumbnails.set. Scope: youtube.upload only (it covers both calls).
  *
  * A vertical video of 3 minutes or less becomes a Short on its own; there is no flag for it.
+ * Custom thumbnails for Shorts: thumbnails.set supports them since 3 Nov 2026, but only once
+ * YouTube has finished processing the video ("If called before video processing is complete, the
+ * custom thumbnail might not be applied to the Short"). Our youtube.upload scope cannot read
+ * processing status (videos.list needs youtube.readonly), so for a Short we wait
+ * SHORT_THUMBNAIL_DELAY_MS after the upload and then set it; a failure stays a warning.
  */
 import { call, PlatformError } from './http.js';
 import { chunked } from './media.js';
+import { NotReadyYet } from './instagram.js';
+import { isShortVideo } from './thumbnail.js';
 
 export const GOOGLE_AUTHORIZE_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -13,7 +20,9 @@ export const YT_UPLOAD_URL = 'https://www.googleapis.com/upload/youtube/v3/video
 export const YT_THUMBNAIL_URL = 'https://www.googleapis.com/upload/youtube/v3/thumbnails/set';
 export const YT_SCOPE = 'https://www.googleapis.com/auth/youtube.upload';
 export const YT_CATEGORY_NEWS = '25'; // News & Politics
-export const YT_THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024;
+// 50 MiB since 14 Sep 2026 (was 2 MiB; still 2 MiB for the Movies category, which we never use).
+export const YT_THUMBNAIL_MAX_BYTES = 50 * 1024 * 1024;
+export const SHORT_THUMBNAIL_DELAY_MS = 4 * 60 * 1000;
 const CHUNK = 32 * 256 * 1024; // 8 MiB, a multiple of 256 KiB as the protocol requires
 
 export function authorizeUrl({ clientId, redirectUri, state }) {
@@ -95,7 +104,7 @@ export async function uploadVideo({ fetch, accessToken, post, item, open }) {
 }
 
 export async function setThumbnail({ fetch, accessToken, videoId, item, open }) {
-  if (item.bytes > YT_THUMBNAIL_MAX_BYTES) throw new PlatformError('YouTube: thumbnail is over 2 MB', { code: 'TOO_LARGE' });
+  if (item.bytes > YT_THUMBNAIL_MAX_BYTES) throw new PlatformError('YouTube: thumbnail is over 50 MB', { code: 'TOO_LARGE' });
   const parts = [];
   for await (const c of open()) parts.push(c);
   await call(fetch, `${YT_THUMBNAIL_URL}?videoId=${encodeURIComponent(videoId)}&uploadType=media`, {
@@ -105,7 +114,7 @@ export async function setThumbnail({ fetch, accessToken, videoId, item, open }) 
   });
 }
 
-export async function publishYouTube({ fetch, post, job, accessToken, open, save }) {
+export async function publishYouTube({ fetch, post, job, accessToken, open, save, now = Date.now }) {
   const video = post.media.find((m) => m.type === 'video');
   let videoId = job.platformId;
   if (!videoId) {
@@ -114,6 +123,12 @@ export async function publishYouTube({ fetch, post, job, accessToken, open, save
   }
   const url = `https://www.youtube.com/watch?v=${videoId}`;
   let warning = null;
+  if (post.thumbnail && !job.thumbnailSet && isShortVideo(video)) {
+    // A Short: give YouTube time to finish processing before setting the custom thumbnail.
+    const dueAt = job.thumbnailDueAt || now() + SHORT_THUMBNAIL_DELAY_MS;
+    if (!job.thumbnailDueAt) await save({ thumbnailDueAt: dueAt });
+    if (now() < dueAt) throw new NotReadyYet('uploaded; waiting for YouTube to finish processing the Short before setting its thumbnail', dueAt - now());
+  }
   if (post.thumbnail && !job.thumbnailSet) {
     try {
       await setThumbnail({ fetch, accessToken, videoId, item: post.thumbnail, open: () => open(post.thumbnail) });

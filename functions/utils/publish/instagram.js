@@ -87,6 +87,14 @@ async function waitFinished({ fetch, accessToken, ids, sleep, maxWaitMs }) {
 
 const imageUrl = (m) => m.igUrl || m.publicUrl;
 
+/** Instagram takes a JPEG (≤ 8 MB) as the Reel cover; anything else is left to Instagram. */
+export function reelCoverUrl(t) {
+  if (!t) return null;
+  if (t.igUrl && (t.igBytes || 0) <= IG_MAX_BYTES.image) return t.igUrl;
+  if (t.contentType === 'image/jpeg' && t.publicUrl && (t.bytes || 0) <= IG_MAX_BYTES.image) return t.publicUrl;
+  return null;
+}
+
 function checkSizes(post) {
   for (const m of post.media) {
     const max = m.type === 'video' ? IG_MAX_BYTES.video : IG_MAX_BYTES.image;
@@ -107,7 +115,12 @@ export async function publishInstagram({ fetch, post, job, accessToken, account,
     const kind = post.routing.instagram.kind;
     if (kind === 'reel') {
       const v = post.media[0];
-      containerId = await createContainer({ fetch, accessToken, igUserId, params: { media_type: 'REELS', video_url: v.publicUrl, caption: post.caption, share_to_feed: 'true' } });
+      const params = { media_type: 'REELS', video_url: v.publicUrl, caption: post.caption, share_to_feed: 'true' };
+      // Reel cover: our thumbnail (the client's, or the auto one), as a public JPEG. cover_url
+      // beats thumb_offset, which is why we never send both.
+      const cover = reelCoverUrl(post.thumbnail);
+      if (cover) params.cover_url = cover;
+      containerId = await createContainer({ fetch, accessToken, igUserId, params });
     } else if (kind === 'carousel') {
       childIds = [];
       for (const m of post.media) {

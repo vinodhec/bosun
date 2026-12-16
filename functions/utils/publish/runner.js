@@ -119,9 +119,10 @@ export async function processPost(postId, deps) {
     const mediaDue = Object.values(post.platforms).some((j) => due(j) || j.state === 'waiting');
     if (pending && mediaDue && post.mediaState !== 'ready' && post.media.length) {
       try {
-        const { media, thumbnail } = await ensureMedia(post);
-        await ref.update({ media, thumbnail, mediaState: 'ready', updatedAt: now() });
-        post = { ...post, media, thumbnail, mediaState: 'ready' };
+        const { media, thumbnail, thumbnailError = null } = await ensureMedia(post);
+        await ref.update({ media, thumbnail, thumbnailError, mediaState: 'ready', updatedAt: now() });
+        post = { ...post, media, thumbnail, thumbnailError, mediaState: 'ready' };
+        if (thumbnailError) log('publish:thumbnail-failed', { postId, error: thumbnailError });
       } catch (e) {
         log('publish:media-failed', { postId, error: e.message });
         await ref.update({ ...failAllPending(post, now(), e), mediaError: e.message, updatedAt: now() });
@@ -146,7 +147,7 @@ export async function processPost(postId, deps) {
       await save({ state: 'processing', startedAt: now(), nextAttemptAt: null });
       try {
         const { accessToken, account } = await tokens.get(post.orgId, p);
-        const r = await publishers[p]({ fetch, post, job, accessToken, account, open, save, sleep });
+        const r = await publishers[p]({ fetch, post, job, accessToken, account, open, save, sleep, now });
         await save({
           state: r.state || 'published', platformId: r.platformId, url: r.url || null, warning: r.warning || null,
           error: null, nextAttemptAt: null, publishedAt: now(),

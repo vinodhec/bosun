@@ -71,6 +71,7 @@ const str = (v) => (typeof v === 'string' ? v : v == null ? '' : null);
 /**
  * @returns {{ ok: true, post: object } | { ok: false, errors: {field:string, message:string}[] }}
  * `post` is normalized: { idempotencyKey, text, caption, title, description, tags, media, thumbnailUrl,
+ * autoThumbnail? (only when false),
  * targets, publishAtMs, routing: { x|instagram|youtube: { run:boolean, reason?, kind? } } }
  */
 export function validatePostRequest(body, nowMs = Date.now()) {
@@ -131,6 +132,13 @@ export function validatePostRequest(body, nowMs = Date.now()) {
     else if (kind !== 'video') err('thumbnail_url', 'thumbnail_url applies only to a video post (it becomes the YouTube thumbnail).');
   }
 
+  // auto_thumbnail (default on): only stored when switched off, so older bodies hash the same.
+  let autoThumbnail = true;
+  if (body.auto_thumbnail != null) {
+    if (typeof body.auto_thumbnail !== 'boolean') err('auto_thumbnail', 'auto_thumbnail must be true or false.');
+    else autoThumbnail = body.auto_thumbnail;
+  }
+
   // publish_at
   let publishAtMs = null;
   if (body.publish_at != null && body.publish_at !== '') {
@@ -183,6 +191,6 @@ export function validatePostRequest(body, nowMs = Date.now()) {
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
-    post: { idempotencyKey, ...fields, tags, media, thumbnailUrl, targets, publishAtMs, routing },
+    post: { idempotencyKey, ...fields, tags, media, thumbnailUrl, ...(autoThumbnail ? {} : { autoThumbnail: false }), targets, publishAtMs, routing },
   };
 }
