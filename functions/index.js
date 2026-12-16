@@ -222,3 +222,7 @@ export { opsAlertHook } from './handlers/opsAlertHook.js';
 // /oauth/{x,youtube,instagram}/start?org_id= and uses /publish-admin. Tokens and app secrets are
 // encrypted at rest; posts run on create, the worker handles publish_at + retries. docs/ETN_PUBLISH_API.md.
 export { publishApi, publishPostCreated, publishWorker, publishMaintenance } from './handlers/publish.js';
+
+// Customer Studio (org dashboard): media library, voices, music and backgrounds, access keys,
+// connected accounts, billing, team. One callable with an action; see docs/CUSTOMER_STUDIO.md.
+export { studio } from './handlers/studio.js';
