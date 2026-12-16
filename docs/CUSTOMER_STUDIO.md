@@ -71,8 +71,9 @@ rotate the secret that the org's own platform depends on.
 
 Every voice, music track and background has a short number that never changes and is never reused.
 
-- Voices 1–24 are global (catalogue.js): 1 Kore, 2–3 and 6–7 ElevenLabs (premium), 4 Leda, 5 Charon,
-  8 Iapetus, 9–24 more Gemini voices (odd female, even male). New voices take the next number.
+- Voices 1–24 are global (catalogue.js): 1 Kore, 4 Leda, 5 Charon,
+  8 Iapetus, 9–24 more Gemini voices (odd female, even male). New voices take the next number. 2, 3, 6, 7 (ElevenLabs, ~₹55 a video) were removed
+  16 Dec 2026 (founder); their numbers stay retired.
 - Music 1–4 and backgrounds 1–3 are built in. An org's uploads get numbers from 11 up, from the
   counter `organisations/{orgId}.studio.counters.{music|background}`, which only ever grows, so a
   deleted number is never handed out again. The seed script can file a track under a fixed number
@@ -131,8 +132,7 @@ via the existing flow, and a cost table by service and by month (India time), co
 
 - **Listing reels** (`reelJobs`, signed request from the platform): the reel uses the org's default
   voice (`studio.voices`; MaadiVeedu: female voice 1 Kore, the voice every reel used before), or a
-  `voice` the platform sends (`"male"`, `"female"`, a number). Premium voices fall back to voice 1 in
-  reels. Each ready reel lands in the media library with its style and language (the Media filters
+  `voice` the platform sends (`"male"`, `"female"`, a number). Each ready reel lands in the media library with its style and language (the Media filters
   Photo / Animated / English / Tamil). The `reels` switch gates new reels.
 - Note: the "same listing within 24 h" reuse (`reelLatest/{org__listing__style}`) does not look at the
   voice, so after the default voice changes, a listing reel made in the last 24 h is reused as is;

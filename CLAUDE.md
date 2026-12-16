@@ -681,8 +681,8 @@ customer is named in code: per-org data lives in `organisations/{orgId}` (`featu
   rotated signing secret is returned once. Members READ `mediaItems`, `studioAssets`, `shotJobs`,
   `studioActivity` of their org in the rules; all writes are Admin SDK.
 - **Numbers** for voices, music and backgrounds are stable and never reused (`catalogue.js`; per-org
-  counters only grow). Voices 2, 3, 6, 7 are ElevenLabs (`ELEVENLABS_API_KEY`, bound only to
-  `processShotJob`); reels fall back to voice 1.
+  counters only grow). Voices 2, 3, 6, 7 (ElevenLabs) were removed 16 Dec 2026 and stay
+  retired (`RETIRED_VOICE_NUMBERS`); every offered voice is Gemini.
 - **News videos** (`POST /api/v1/shots`, same `X-API-Key` as publishing; Hosting rewrite `/api/v1/**`
   → `publishApi`): `shotJobs/{id}` → `processShotJob` (Firestore trigger, 2 vCPU / 4 GiB) →
   `shotRender.js` (canvas frames + ffmpeg, a port of the ETN prototype) → Storage `shots/{orgId}/` →

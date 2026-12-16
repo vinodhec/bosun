@@ -29,12 +29,8 @@ them in large type; `GET /catalogue` lists them for your organisation.
 | No. | Name | Gender | Tone | Notes |
 |---|---|---|---|---|
 | 1 | Kore | female | Clear, confident | |
-| 2 | Harini | female | Strong narrator | premium voice (see §5) |
-| 3 | Vanishree | female | Friendly, modern | premium |
 | 4 | Leda | female | Young, bright | |
 | 5 | Charon | male | Steady, informative | |
-| 6 | Rajan | male | Strong, clear | premium |
-| 7 | Chakravarti | male | Warm narrator | premium |
 | 8 | Iapetus | male | Clear, even | |
 | 9–24 | Zephyr, Puck, Aoede, Fenrir, Autonoe, Orus, Despina, Enceladus, Erinome, Algieba, Achernar, Rasalgethi, Gacrux, Schedar, Sulafat, Achird | odd numbers female, even male | see `/catalogue` | |
 
@@ -193,16 +189,15 @@ The video stays in your Studio media library (Studio → Media) with its voice, 
 
 Each ready video is charged once from your wallet, at cost plus Bosun's margin, including GST. The
 charge depends on the length and the voice and is returned as `charged_inr` and shown in the Studio:
-about **₹2 to ₹4** a video with the standard voices (1, 4, 5, 8, 9–24), about **₹55** with the
-premium voices (2, 3, 6, 7). Publishing the finished video is not charged separately. A failed video
+about **₹2 to ₹4** a video. Numbers 2, 3, 6 and 7 are no longer offered (a request for one is a
+`voice` field error). Publishing the finished video is not charged separately. A failed video
 costs nothing.
 
 ## 6. Listing reels (MaadiVeedu-style platforms)
 
 Platforms that ask Bosun for listing reels over the signed request (`reelJobs`, action `create`) may
 send `voice` the same way: `"male"`, `"female"` or a voice number; left out, the organisation's default
-voice is used (MaadiVeedu: voice 1, Kore, as before). Reels use the standard voices; a premium voice
-falls back to voice 1. An unknown voice is `400 { "error": "BAD_VOICE", "details": [...] }`. Reels
+voice is used (MaadiVeedu: voice 1, Kore, as before). An unknown voice is `400 { "error": "BAD_VOICE", "details": [...] }`. Reels
 have no music or background choice.
 
 ---
@@ -217,6 +212,6 @@ have no music or background choice.
 - Feature switch `shots` (and `publish` for `publish`); see docs/CUSTOMER_STUDIO.md.
 - Price: `shared/billing.js` `shotChargePaise` = (TTS + generated images + render) × (2 + GST),
   rounded up; settled through the shared meter as service `news_shot`, idempotent on the shot id.
-- Premium voices need the `ELEVENLABS_API_KEY` secret bound to `processShotJob`.
+- Voices 2, 3, 6, 7 (ElevenLabs) were removed 16 Dec 2026; the engine and the `ELEVENLABS_API_KEY` secret stay for a future premium voice.
 - Brand (follow card, labels, logo) is per org in `organisations/{orgId}.studio.brand`, set with
   `scripts/studio-seed-org.mjs`.

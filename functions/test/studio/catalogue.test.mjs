@@ -5,15 +5,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as C from '../../utils/studio/catalogue.js';
 
-test('voices 1–8 keep the numbers of the 14 Dec sample set; numbers are unique and samples exist', () => {
-  const first8 = C.VOICES.slice(0, 8).map((v) => `${v.number}:${v.engine === 'gemini' ? v.voiceId : 'el:' + v.voiceId}:${v.gender}`);
-  assert.deepEqual(first8, [
-    '1:Kore:female', '2:el:izSi63MW0URDnszWlZMX:female', '3:el:OUBMjq0LvBjb07bhwD3H:female', '4:Leda:female',
-    '5:Charon:male', '6:el:YGQ072NxhyK8tmfTr86d:male', '7:el:QQi0BaxoWChvvX4kUPre:male', '8:Iapetus:male',
-  ]);
+test('voices keep their numbers (2, 3, 6, 7 retired, never reused); numbers are unique and samples exist', () => {
+  const first = C.VOICES.slice(0, 4).map((v) => `${v.number}:${v.voiceId}:${v.gender}`);
+  assert.deepEqual(first, ['1:Kore:female', '4:Leda:female', '5:Charon:male', '8:Iapetus:male']);
   assert.equal(new Set(C.VOICES.map((v) => v.number)).size, C.VOICES.length);
-  C.VOICES.forEach((v, i) => assert.equal(v.number, i + 1));
-  for (const v of C.VOICES.slice(0, 8)) assert.ok(fs.existsSync(new URL(`../../../public${v.sample}`, import.meta.url)), v.sample);
+  const nums = C.VOICES.map((v) => v.number);
+  assert.deepEqual(nums, [1, 4, 5, 8, ...Array.from({ length: 16 }, (_, i) => i + 9)]);
+  for (const n of C.RETIRED_VOICE_NUMBERS) assert.ok(!nums.includes(n), n);
+  for (const v of C.VOICES) assert.ok(fs.existsSync(new URL(`../../../public${v.sample}`, import.meta.url)), v.sample);
   for (const m of C.BUILTIN_MUSIC) {
     assert.ok(fs.existsSync(new URL(`../../assets/studio/music/${m.file}`, import.meta.url)), m.file);
     assert.ok(fs.existsSync(new URL(`../../../public${m.url}`, import.meta.url)), m.url);
@@ -44,9 +43,15 @@ test('absent fields use the org defaults; "male"/"female" use the org picks', ()
   assert.equal(etnBrk.music.number, 51);
 });
 
-test('numbers (also as strings), "none" music, and ElevenLabs voices resolve', () => {
-  const r = C.resolveSelection({ voice: 7, music: '51', background: 11 }, { studio: ETN, assets: ASSETS });
-  assert.deepEqual([r.voice.name, r.voice.engine, r.voice.voiceId], ['Chakravarti', 'elevenlabs', 'QQi0BaxoWChvvX4kUPre']);
+test('numbers (also as strings), "none" music; removed premium voices are field errors', () => {
+  const r = C.resolveSelection({ voice: 8, music: '51', background: 11 }, { studio: ETN, assets: ASSETS });
+  assert.deepEqual([r.voice.name, r.voice.engine, r.voice.voiceId], ['Iapetus', 'gemini', 'Iapetus']);
+  for (const n of [2, 3, 6, 7]) {
+    const x = C.resolveSelection({ voice: n }, { studio: ETN, assets: ASSETS });
+    assert.equal(x.ok, false);
+    assert.match(x.errors[0].message, new RegExp(`Voice ${n} is no longer offered`));
+  }
+  assert.ok(C.VOICES.every((v) => v.engine === 'gemini'));
   assert.equal(r.music.name, 'ETN track 51');
   assert.equal(r.background.name, 'Logo frame');
   assert.equal(C.resolveSelection({ music: 'none' }, { studio: ETN, assets: ASSETS }).music, null);

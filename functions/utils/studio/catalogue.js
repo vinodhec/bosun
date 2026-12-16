@@ -3,7 +3,7 @@
  * stable NUMBER a customer can send through the API ("voice": 3, "music": 51, "background": 2).
  *
  *   voices       numbered in a fixed order, the same in every org. 1–8 are the set OrcaTek heard on
- *                14 Dec 2026 (Gemini and ElevenLabs voices mixed); 9+ are further Gemini voices.
+ *                14 Dec 2026 (2, 3, 6, 7 removed 16 Dec); 9+ are further Gemini voices. All Gemini.
  *   music        built-in 1–4 (our own synthesised beds) + the org's own uploads (e.g. 50, 51).
  *   backgrounds  built-in 1–3 (drawn frames) + the org's own uploaded images.
  *
@@ -26,15 +26,16 @@ export const MAX_NUMBER = 9999;
  * more and needs the ELEVENLABS_API_KEY secret). Number = position; NEVER renumber or reuse: a
  * customer may have the number in their code. Append new voices at the end.
  * Samples: 1–8 are the clips played to OrcaTek on 14 Dec; 9+ come from scripts/studio-voice-samples.mjs.
+ *
+ * Removed 16 Dec 2026 (founder): 2, 3, 6 and 7, the ElevenLabs voices (about ₹55 a video to us).
+ * Their numbers stay retired and are never given to another voice; a request for one is a field error.
+ * The 'elevenlabs' engine stays in tts.js for a future premium voice.
  */
+export const RETIRED_VOICE_NUMBERS = [2, 3, 6, 7];
 export const VOICES = [
   [1, 'Kore', 'gemini', 'Kore', 'female', 'Clear, confident'],
-  [2, 'Harini', 'elevenlabs', 'izSi63MW0URDnszWlZMX', 'female', 'Strong narrator'],
-  [3, 'Vanishree', 'elevenlabs', 'OUBMjq0LvBjb07bhwD3H', 'female', 'Friendly, modern'],
   [4, 'Leda', 'gemini', 'Leda', 'female', 'Young, bright'],
   [5, 'Charon', 'gemini', 'Charon', 'male', 'Steady, informative'],
-  [6, 'Rajan', 'elevenlabs', 'YGQ072NxhyK8tmfTr86d', 'male', 'Strong, clear'],
-  [7, 'Chakravarti', 'elevenlabs', 'QQi0BaxoWChvvX4kUPre', 'male', 'Warm narrator'],
   [8, 'Iapetus', 'gemini', 'Iapetus', 'male', 'Clear, even'],
   [9, 'Zephyr', 'gemini', 'Zephyr', 'female', 'Bright'],
   [10, 'Puck', 'gemini', 'Puck', 'male', 'Upbeat'],
@@ -170,7 +171,7 @@ export function resolveSelection(body, { studio, assets, fields = ['voice', 'mus
     else if (raw === 'male' || raw === 'female') v = findVoice(d[raw]);
     else if (Number.isFinite(asNumber(raw))) {
       v = findVoice(asNumber(raw));
-      if (!v) errors.push({ field: 'voice', message: `Voice ${raw} does not exist. Use "male", "female" or a voice number from 1 to ${VOICES.length} (GET /api/v1/catalogue lists them).` });
+      if (!v) errors.push({ field: 'voice', message: `Voice ${raw} ${RETIRED_VOICE_NUMBERS.includes(asNumber(raw)) ? 'is no longer offered' : 'does not exist'}. Use "male", "female" or a voice number (GET /api/v1/catalogue lists them).` });
     } else if (typeof raw === 'string' && findVoice(raw)) v = findVoice(raw);
     else errors.push({ field: 'voice', message: 'voice must be "male", "female" or a voice number (GET /api/v1/catalogue lists them).' });
     if (v) out.voice = { number: v.number, name: v.name, gender: v.gender, engine: v.engine, voiceId: v.voiceId };
