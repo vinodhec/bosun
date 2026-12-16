@@ -243,13 +243,13 @@ export function catalogueView({ studio, assets }) {
     })),
     voice_defaults: { male: d.male, female: d.female, default: d.default },
     music: musicList(assets).map((m) => ({
-      number: m.number, name: m.name, builtin: !!m.builtin, duration_sec: m.durationSec ?? null,
+      id: m.builtin ? null : m.id || null, number: m.number, name: m.name, builtin: !!m.builtin, duration_sec: m.durationSec ?? null,
       url: m.url || null, default: m.number === dm, breaking_default: m.number === dmb,
     })),
     music_default: dm,
     music_breaking_default: dmb,
     backgrounds: backgroundList(assets).map((b) => ({
-      number: b.number, name: b.name, builtin: !!b.builtin, palette: b.palette || 'navy',
+      id: b.builtin ? null : b.id || null, number: b.number, name: b.name, builtin: !!b.builtin, palette: b.palette || 'navy',
       url: b.url || null, default: b.number === db, breaking_default: b.number === dbb,
     })),
     background_default: db,

@@ -61,7 +61,7 @@ export async function recordMedia(db, item) {
 const mediaView = (id, d) => ({
   id, kind: d.kind, title: d.title, status: d.status, created_at_ms: d.createdAtMs, duration_sec: d.durationSec,
   voice: d.voice, music: d.music, background: d.background, charged_paise: d.chargedPaise,
-  url: d.url, thumbnail_url: d.thumbnailUrl, source: d.source?.type || null,
+  url: d.url, thumbnail_url: d.thumbnailUrl, source: d.source?.type || null, tags: d.tags || {},
 });
 
 export async function listMedia(db, orgId, { limit = 60 } = {}) {
