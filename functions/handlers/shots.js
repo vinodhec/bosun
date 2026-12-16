@@ -8,7 +8,6 @@
  *   printf '%s' "$(cat ~/.config/elevenlabs_key)" | firebase functions:secrets:set ELEVENLABS_API_KEY --data-file=-
  */
 import { onDocumentCreated } from 'firebase-functions/v2/firestore';
-import { defineSecret } from 'firebase-functions/params';
 import { getFirestore } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import { settleMetered } from '../utils/meter.js';
@@ -17,8 +16,7 @@ import { renderShot, posterFrame } from '../utils/studio/shotRender.js';
 import { processShot, SHOTS, WORKER } from '../utils/studio/shots.js';
 import { bucketStorage, studioBucketName } from '../utils/studio/storage.js';
 import { createPost } from '../utils/publish/service.js';
-
-const ELEVENLABS_API_KEY = defineSecret('ELEVENLABS_API_KEY');
+import { ELEVENLABS_API_KEY } from '../utils/secrets.js';
 
 export const processShotJob = onDocumentCreated(
   {
