@@ -16,7 +16,7 @@ import { ORGS } from '../../utils/publish/orgs.js';
 import {
   splitSentences, buildSegments, segmentCuts, timeline, wordTimes, chunks, subtitleAt, dateLabel, pictureBounds,
 } from '../../utils/studio/shotRender.js';
-import { validateShotRequest, processShot, headlineLines, SHOTS } from '../../utils/studio/shots.js';
+import { validateShotRequest, processShot, headlineLines, shotView, SHOTS } from '../../utils/studio/shots.js';
 import { shotChargePaise, shotTtsCostUsd, shotRenderCostUsd } from '../../shared/billing.js';
 
 const T0 = Date.parse('2026-12-16T05:00:00Z');
@@ -254,6 +254,8 @@ test('worker: renders, uploads, bills once at cost-plus, records media, hands of
   assert.equal(job.thumbnailUrl, 'https://files/shots/orca/sht_0000000000000001/poster.jpg');
   assert.equal(job.durationSec, 8.2);
   assert.ok(job.warnings.some((x) => x.includes('missing.png'))); // second image failed; the shot still made
+  const view = shotView('sht_0000000000000001', { ...job, warnings: [...job.warnings, 'logo: HTTP 500'] });
+  assert.ok(view.warnings.length >= 1 && view.warnings.every((x) => x.startsWith('image '))); // internal warnings stay internal
   assert.equal(w.settled.length, 1);
   const s = w.settled[0];
   assert.equal(s.service, 'news_shot');

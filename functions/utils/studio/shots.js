@@ -199,6 +199,8 @@ export function shotView(id, d) {
     charged_inr: d.chargedPaise != null ? d.chargedPaise / 100 : null,
     publish: d.publish ? { targets: d.publish.targets, post_id: d.postId || null, error: d.publishError || null } : null,
     error: d.status === 'failed' ? d.error || 'The video could not be made.' : null,
+    // Pictures that could not be fetched were skipped; tell the customer which (internal ones stay internal).
+    warnings: (d.warnings || []).filter((w) => String(w).startsWith('image ')),
     ...(d.readyAtMs ? { ready_at: new Date(d.readyAtMs).toISOString() } : {}),
   };
 }
