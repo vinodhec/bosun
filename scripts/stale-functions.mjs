@@ -60,7 +60,7 @@ function reach(file, seen = new Set()) {
 const index = readFileSync(resolve(FN, 'index.js'), 'utf8');
 const exportsByFile = new Map();
 for (const m of index.matchAll(/export\s*\{([^}]*)\}\s*from\s*['"](\.\/[^'"]+)['"]/g)) {
-  const names = m[1].split(',').map((s) => s.trim().split(/\s+as\s+/).pop()).filter(Boolean);
+  const names = m[1].replace(/\/\/[^\n]*/g, '').split(',').map((s) => s.trim().split(/\s+as\s+/).pop()).filter(Boolean);
   const file = resolve(FN, m[2]);
   exportsByFile.set(file, [...(exportsByFile.get(file) || []), ...names]);
 }
