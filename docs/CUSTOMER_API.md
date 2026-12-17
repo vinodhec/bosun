@@ -199,8 +199,9 @@ The video stays in your Studio media library (Studio → Media) with its voice, 
 Each ready video is charged once from your wallet at your organisation's agreed price per video
 (GST is on the top-up invoice, not on each video), returned as `charged_inr` and shown in the Studio.
 A new video is refused with `LOW_BALANCE` when the wallet is below your stop line (shown in the
-Studio's Billing tab). A picture made with AI (`generated_image: true`) is part of the video and is
-not charged separately on an agreed per-video price. Numbers 2, 3, 6 and 7 are no longer offered (a request for one is a
+Studio's Billing tab). A video with a picture made by AI (`generated_image: true`) is charged at your
+agreed price for such videos when one is set (OrcaTek: ₹39 instead of ₹36); send `generate_image: false`
+to keep the plain price. Numbers 2, 3, 6 and 7 are no longer offered (a request for one is a
 `voice` field error). Publishing the finished video is not charged separately. A failed video
 costs nothing.
 
@@ -225,7 +226,8 @@ have no music or background choice.
   rounded up; settled through the shared meter as service `news_shot`, idempotent on the shot id.
   Generated images = `shotImageCostUsd({ count })` at `SHOT_GENERATED_IMAGE_USD` ($0.04) a picture;
   the meter row's `extra` carries `imageCostUsd` and `generatedImages`, the job `cost.imageUsd`. An org
-  with a fixed `pricing.news_shot` (OrcaTek ₹36) pays that fixed price whether or not a picture was made.
+  with a fixed `pricing.news_shot` (OrcaTek ₹36) pays `pricing.news_shot_ai_image` (paise; OrcaTek 3900 = ₹39,
+  founder 17 Dec 2026) when a picture was made, else the plain fixed price.
 - AI picture (founder 17 Dec 2026): `utils/studio/shotImage.js` (prompt + one `generateContent` call,
   4:3 for the frame's 1000×780 picture window, `responseModalities` TEXT+IMAGE). Model from
   `geminiImageModel()` in `utils/gemini.js`: default `gemini-nano-banana-3`, override with

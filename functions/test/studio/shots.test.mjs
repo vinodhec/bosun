@@ -314,6 +314,25 @@ test('worker: a fixed per-org price (pricing.news_shot) wins over cost-plus', as
   assert.equal(db.raw(SHOTS, 'sht_0000000000000001').chargedPaise, 3600);
 });
 
+test('worker: pricing.news_shot_ai_image applies only when a picture was made', async () => {
+  const db = fakeDb();
+  await queuedShot(db);
+  await db.collection(ORGS).doc('orca').set({ pricing: { news_shot: 3600, news_shot_ai_image: 3900 } }, { merge: true });
+  const w = workerDeps(db);
+  const r = await processShot(w.deps, 'sht_0000000000000001');
+  assert.equal(r.ok, true, r.error);
+  assert.equal(w.settled[0].pricePaiseOverride, 3600); // pictures given: plain price
+  const db2 = fakeDb();
+  await queuedShot(db2, { images: [] });
+  await db2.collection(ORGS).doc('orca').set({ pricing: { news_shot: 3600, news_shot_ai_image: 3900 } }, { merge: true });
+  const w2 = workerDeps(db2);
+  withGenerator(w2);
+  const r2 = await processShot(w2.deps, 'sht_0000000000000001');
+  assert.equal(r2.ok, true, r2.error);
+  assert.equal(w2.settled[0].pricePaiseOverride, 3900); // AI picture made: ₹39
+  assert.equal(db2.raw(SHOTS, 'sht_0000000000000001').chargedPaise, 3900);
+});
+
 test('shot view: a free trial video says so; internal cost never leaves', () => {
   const v = shotView('sht_x', { status: 'ready', createdAtMs: T0, chargedPaise: 0, freeTrial: true, cost: { ttsUsd: 0.01, renderUsd: 0.01 }, warnings: [] });
   assert.equal(v.free_trial, true);
