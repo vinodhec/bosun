@@ -688,6 +688,10 @@ customer is named in code: per-org data lives in `organisations/{orgId}` (`featu
   `shotRender.js` (canvas frames + ffmpeg, a port of the ETN prototype) → Storage `shots/{orgId}/` →
   meter `news_shot` (cost-plus, `shotChargePaise` in `shared/billing.js`, unless the org has a fixed
   `pricing.news_shot` in paise, which wins) → media library → optional publishing post. A failed video bills nothing.
+- **AI picture for a shot with none (founder 17 Dec 2026):** no `images`, or none fetched → the worker
+  makes one with Nano Banana 3 (`utils/studio/shotImage.js`, model `geminiImageModel()`, env
+  `GEMINI_IMAGE_MODEL`), shows it, bills it as the "generated images" term, and the API says
+  `generated_image: true`. A failed picture never fails the shot: frame alone + a warning. `generate_image: false` turns it off.
 - **Per-org money knobs (founder 16 Dec 2026, OrcaTek):** `pricing.news_shot` 3600 (₹36 ex-GST a video;
   the wallet is ex-GST, GST is on the top-up invoice), `walletStopBelowInr` 50 (`walletStopLineInr(org)`;
   only the shots API and Studio text read it so far; keep it above the org's biggest single charge), and

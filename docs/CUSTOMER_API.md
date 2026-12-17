@@ -82,7 +82,8 @@ curl -sS https://practicethedeal.com/api/v1/catalogue -H "X-API-Key: $BOSUN_KEY"
 | `headline_lines` | 1–2 strings, ≤ 40 chars each | no | How to break the headline over two lines. Left out: split near the middle. |
 | `body` | string, ≤ 2000 chars, ≤ 12 sentences | yes | The text that is read out, sentence by sentence, with matching subtitles. |
 | `language` | `"ta"` (default) or `"en"` | no | |
-| `images` | up to 6 public **https** URLs (JPEG/PNG/WebP, ≤ 8 MB each) | no | Shown in turn behind the text. A picture that cannot be fetched is skipped and listed in the video's `warnings`; with none, the frame is used alone. |
+| `images` | up to 6 public **https** URLs (JPEG/PNG/WebP, ≤ 8 MB each) | no | Shown in turn behind the text. A picture that cannot be fetched is skipped and listed in the video's `warnings`. With no images, or when none could be fetched, Bosun makes one picture with AI from the headline and news text (see `generate_image`) and the video says `generated_image: true`. |
+| `generate_image` | boolean, default `true` | no | Make a picture with AI when the video has no usable picture. The picture is a news-photo style scene that fits the story, with no text, logos or made-up photos of real people. If it cannot be made, the video uses your frame alone and `warnings` says so; the video is never failed for it. `false`: never make one (the frame is used alone, as before). |
 | `breaking` | boolean | no | Breaking-news look, and the breaking defaults for music and background. |
 | `label` | string, ≤ 30 | no | Top label. Default: your organisation's section label (e.g. "செய்திகள்"), or the breaking label. |
 | `category` | string, ≤ 16 | no | Small tag next to the label. |
@@ -145,6 +146,7 @@ Response `202 Accepted` (a replay of the same `idempotency_key` is `200` with th
   "music": { "number": 50, "name": "ETN track 50" },
   "background": { "number": 2, "name": "News" },
   "video_url": null, "thumbnail_url": null, "duration_sec": null, "charged_inr": null,
+  "generated_image": false,
   "publish": null,
   "error": null,
   "warnings": [],
@@ -166,6 +168,13 @@ curl -sS https://practicethedeal.com/api/v1/shots/sht_3f9a0c21d4e5b6a7 -H "X-API
 | `rendering` | Being made. |
 | `ready` | `video_url` (MP4, H.264/AAC, 1080×1920) and `thumbnail_url` (JPEG) are set; `duration_sec`, `charged_inr`. With `publish`, `publish.post_id` is the publishing post: follow it with `GET /api/publish/v1/posts/{post_id}`. |
 | `failed` | `error` says why in plain words. Nothing is charged. Send it again with a new `idempotency_key`. |
+
+Other fields on a video:
+
+| Field | Meaning |
+|---|---|
+| `generated_image` | `true` when the picture in the video was made by AI because the video had no usable picture; `false` otherwise. Label the video as AI-illustrated on your side if your policy needs it. |
+| `warnings` | Plain notes about the video that did not stop it: `"image <url>: HTTP 404"` for a picture that could not be fetched, `"image generation failed: the video uses the frame alone"` when the AI picture could not be made. Empty when all went well. |
 
 The video stays in your Studio media library (Studio → Media) with its voice, length and charge.
 
@@ -190,7 +199,8 @@ The video stays in your Studio media library (Studio → Media) with its voice, 
 Each ready video is charged once from your wallet at your organisation's agreed price per video
 (GST is on the top-up invoice, not on each video), returned as `charged_inr` and shown in the Studio.
 A new video is refused with `LOW_BALANCE` when the wallet is below your stop line (shown in the
-Studio's Billing tab). Numbers 2, 3, 6 and 7 are no longer offered (a request for one is a
+Studio's Billing tab). A picture made with AI (`generated_image: true`) is part of the video and is
+not charged separately on an agreed per-video price. Numbers 2, 3, 6 and 7 are no longer offered (a request for one is a
 `voice` field error). Publishing the finished video is not charged separately. A failed video
 costs nothing.
 
@@ -213,6 +223,17 @@ have no music or background choice.
 - Feature switch `shots` (and `publish` for `publish`); see docs/CUSTOMER_STUDIO.md.
 - Price: `shared/billing.js` `shotChargePaise` = (TTS + generated images + render) × (2 + GST),
   rounded up; settled through the shared meter as service `news_shot`, idempotent on the shot id.
+  Generated images = `shotImageCostUsd({ count })` at `SHOT_GENERATED_IMAGE_USD` ($0.04) a picture;
+  the meter row's `extra` carries `imageCostUsd` and `generatedImages`, the job `cost.imageUsd`. An org
+  with a fixed `pricing.news_shot` (OrcaTek ₹36) pays that fixed price whether or not a picture was made.
+- AI picture (founder 17 Dec 2026): `utils/studio/shotImage.js` (prompt + one `generateContent` call,
+  4:3 for the frame's 1000×780 picture window, `responseModalities` TEXT+IMAGE). Model from
+  `geminiImageModel()` in `utils/gemini.js`: default `gemini-nano-banana-3`, override with
+  `GEMINI_IMAGE_MODEL` in the function env. Runs on `geminiClient()` (Vertex, project bosun-76bba,
+  location global, the functions' service account, which has `roles/aiplatform.user`; no secret).
+  Stored at `shots/{orgId}/{shotId}/generated.{jpg|png}`, recorded on the job as `generatedImage
+  { url, storagePath, model }` and on the media item as `tags.generatedImage`. The model's own error
+  is kept in the job's internal warnings (`picture model: …`), never shown to the customer.
 - Voices 2, 3, 6, 7 (ElevenLabs) were removed 16 Dec 2026; the engine and the `ELEVENLABS_API_KEY` secret stay for a future premium voice.
 - Brand (follow card, labels, logo) is per org in `organisations/{orgId}.studio.brand`, set with
   `scripts/studio-seed-org.mjs`.
