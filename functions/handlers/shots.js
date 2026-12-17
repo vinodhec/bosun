@@ -2,7 +2,7 @@
  * processShotJob — renders a news shot queued by POST /api/v1/shots (utils/studio/api.js), the same
  * Firestore-triggered pattern as processReelJob: claim, render, upload, bill once, record. All the
  * logic is in utils/studio/shots.js (processShot), tested with fakes; this file only binds the
- * platform (Firestore, Storage, Gemini/ElevenLabs, the meter, the publishing pipeline).
+ * platform (Firestore, Storage, Gemini/ElevenLabs, the picture model, the meter, the publishing pipeline).
  *
  * Secrets: ELEVENLABS_API_KEY (voices 2, 3, 6, 7) must exist before the first deploy:
  *   printf '%s' "$(cat ~/.config/elevenlabs_key)" | firebase functions:secrets:set ELEVENLABS_API_KEY --data-file=-
@@ -14,6 +14,7 @@ import { settleMetered } from '../utils/meter.js';
 import { synthesize } from '../utils/studio/tts.js';
 import { renderShot, posterFrame } from '../utils/studio/shotRender.js';
 import { processShot, SHOTS, WORKER } from '../utils/studio/shots.js';
+import { generateShotImage } from '../utils/studio/shotImage.js';
 import { bucketStorage, studioBucketName } from '../utils/studio/storage.js';
 import { createPost } from '../utils/publish/service.js';
 import { ELEVENLABS_API_KEY } from '../utils/secrets.js';
@@ -31,6 +32,7 @@ export const processShotJob = onDocumentCreated(
       storage: bucketStorage(getStorage().bucket(studioBucketName())),
       fetch: globalThis.fetch,
       synth: (o) => synthesize({ ...o, elevenKey: ELEVENLABS_API_KEY.value() }),
+      generateImage: (o) => generateShotImage(o), // Nano Banana 3 on Vertex (runtime service account), when a shot has no picture
       render: renderShot,
       poster: posterFrame,
       settle: settleMetered,

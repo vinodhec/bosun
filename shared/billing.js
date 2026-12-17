@@ -1190,8 +1190,10 @@ export function marketingActionAllowed(state, action) {
  *   tts     — Gemini TTS: input text tokens (~chars/4) at $0.50/M + audio out at 25 tokens/s at
  *             $10/M (Vertex list, gemini-2.5-flash-preview-tts, checked 2026-12-16);
  *             ElevenLabs: $0.30 per 1,000 characters (Creator-plan overage, checked 2026-12-16).
- *   image   — pictures Bosun GENERATES for the shot (none today: customers send image URLs or the
- *             org's background frames are used) — kept so a generated picture is billed the same way.
+ *   image   — pictures Bosun GENERATES for the shot: when a shot has no usable picture the worker
+ *             makes one with Nano Banana 3 (utils/studio/shotImage.js, founder 17 Dec 2026), at
+ *             SHOT_GENERATED_IMAGE_USD a picture (the working figure used for this model on Vertex
+ *             since 11 Dec 2026). A picture that failed is not counted.
  *   render  — Cloud Functions gen2 compute for the render worker: vCPU-seconds × $0.000024 +
  *             GiB-seconds × $0.0000025 (Tier 1 list), measured wall-clock × the worker's size.
  * A failed render bills nothing. Customer UI shows the per-shot charge, never the multiplier.
@@ -1200,6 +1202,12 @@ export const SHOT_MULTIPLIER = 2;
 export const SHOT_GEMINI_TTS_USD = { inPerMillion: 0.5, outPerMillion: 10, outTokensPerSec: 25 };
 export const SHOT_ELEVENLABS_USD_PER_1K_CHARS = 0.3;
 export const SHOT_RENDER_USD = { perVcpuSec: 0.000024, perGibSec: 0.0000025 };
+export const SHOT_GENERATED_IMAGE_USD = 0.04;
+
+/** USD cost of the pictures Bosun generated for one shot (0 when it used the customer's own). */
+export function shotImageCostUsd({ count = 0 } = {}) {
+  return Math.max(0, Math.floor(Number(count) || 0)) * SHOT_GENERATED_IMAGE_USD;
+}
 
 /** USD cost of one TTS take: `engine` 'gemini' | 'elevenlabs', `chars` of text sent, `seconds` of audio back. */
 export function shotTtsCostUsd({ engine = 'gemini', chars = 0, seconds = 0 } = {}) {
@@ -1215,7 +1223,7 @@ export function shotRenderCostUsd({ seconds = 0, vcpu = 2, gib = 4 } = {}) {
   return s * (vcpu * SHOT_RENDER_USD.perVcpuSec + gib * SHOT_RENDER_USD.perGibSec);
 }
 
-/** What the customer pays for one shot, in paise (rounded UP): (tts + image + render) × (2 + GST). */
+/** What the customer pays for one shot, in paise (rounded UP): (tts + generated images + render) × (2 + GST). */
 export function shotChargePaise({ ttsCostUsd = 0, imageCostUsd = 0, renderCostUsd = 0 } = {}, { rate = DEFAULT_USD_TO_INR } = {}) {
   const cost = [ttsCostUsd, imageCostUsd, renderCostUsd].reduce((a, v) => a + Math.max(0, Number(v) || 0), 0);
   return Math.ceil(usdToInr(cost * (SHOT_MULTIPLIER + ANTHROPIC_GST_RATE), rate) * 100);

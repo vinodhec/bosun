@@ -17,7 +17,9 @@ import {
   splitSentences, buildSegments, segmentCuts, timeline, wordTimes, chunks, subtitleAt, dateLabel, pictureBounds,
 } from '../../utils/studio/shotRender.js';
 import { validateShotRequest, processShot, headlineLines, shotView, SHOTS } from '../../utils/studio/shots.js';
-import { shotChargePaise, shotTtsCostUsd, shotRenderCostUsd } from '../../shared/billing.js';
+import { shotChargePaise, shotTtsCostUsd, shotRenderCostUsd, shotImageCostUsd, SHOT_GENERATED_IMAGE_USD } from '../../shared/billing.js';
+import { shotImagePrompt, generateShotImage, ShotImageError } from '../../utils/studio/shotImage.js';
+import { geminiImageModel } from '../../utils/gemini.js';
 
 const T0 = Date.parse('2026-12-16T05:00:00Z');
 const SR = 24000;
@@ -318,4 +320,152 @@ test('shot view: a free trial video says so; internal cost never leaves', () => 
   assert.equal(v.charged_inr, 0);
   assert.ok(!JSON.stringify(v).includes('Usd'));
   assert.equal(shotView('sht_y', { status: 'ready', createdAtMs: T0, chargedPaise: 3600 }).free_trial, undefined);
+});
+
+// ── a picture made by AI when the shot has none (founder 17 Dec 2026, Nano Banana 3) ─────────────
+
+/** workerDeps with a fake picture model: records calls, returns a fake JPEG or throws. */
+function withGenerator(w, { fails = false } = {}) {
+  const calls = [];
+  const bytes = Buffer.alloc(4000, 7);
+  w.deps.generateImage = async (o) => {
+    calls.push(o);
+    if (fails) throw new Error('picture model: 429 RESOURCE_EXHAUSTED');
+    return { bytes, mimeType: 'image/jpeg', model: 'gemini-nano-banana-3' };
+  };
+  const render = w.deps.render;
+  w.deps.render = async (o) => { w.rendered = o.pictures; return render({ ...o, pictures: o.pictures.length ? o.pictures : [Buffer.from('x')] }); };
+  return { calls, bytes };
+}
+
+const ID = 'sht_0000000000000001';
+
+test('worker: no images → a picture is generated, stored with the shot, used, billed and marked', async () => {
+  const db = fakeDb();
+  await queuedShot(db, { images: [] });
+  const w = workerDeps(db);
+  const g = withGenerator(w);
+  const r = await processShot(w.deps, ID);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(g.calls.length, 1);
+  assert.equal(g.calls[0].headline, BODY.headline);
+  assert.equal(g.calls[0].language, 'ta');
+  assert.ok(g.calls[0].sentences.length >= 1);
+  assert.equal(w.rendered.length, 1);
+  assert.equal(w.rendered[0], g.bytes); // the generated picture is the one rendered
+  const up = w.uploads.get(`shots/orca/${ID}/generated.jpg`);
+  assert.ok(up && up.ct === 'image/jpeg' && up.bytes === 4000);
+  const job = db.raw(SHOTS, ID);
+  assert.deepEqual(job.generatedImage, { url: `https://files/shots/orca/${ID}/generated.jpg`, storagePath: `shots/orca/${ID}/generated.jpg`, model: 'gemini-nano-banana-3' });
+  const s = w.settled[0];
+  assert.equal(s.extra.imageCostUsd, shotImageCostUsd({ count: 1 }));
+  assert.equal(s.extra.generatedImages, 1);
+  assert.equal(s.pricePaiseOverride, shotChargePaise({ ttsCostUsd: s.extra.ttsCostUsd, imageCostUsd: s.extra.imageCostUsd, renderCostUsd: s.extra.renderCostUsd }));
+  assert.equal(job.cost.imageUsd, SHOT_GENERATED_IMAGE_USD);
+  const view = shotView(ID, job);
+  assert.equal(view.generated_image, true);
+  assert.deepEqual(view.warnings, []);
+  assert.ok(!JSON.stringify(view).includes('Usd'));
+  const media = [...db.docs.entries()].find(([p]) => p.startsWith('mediaItems/'))?.[1];
+  assert.equal(media.tags.generatedImage, true);
+});
+
+test('worker: every image fails to fetch → a picture is generated; the failed links stay in warnings', async () => {
+  const db = fakeDb();
+  await queuedShot(db, { images: ['https://img.example/missing.png', 'https://img.example/gone.jpg'] });
+  const w = workerDeps(db);
+  const g = withGenerator(w);
+  const r = await processShot(w.deps, ID);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(g.calls.length, 1);
+  assert.equal(w.rendered[0], g.bytes);
+  const view = shotView(ID, db.raw(SHOTS, ID));
+  assert.equal(view.generated_image, true);
+  assert.equal(view.warnings.length, 2);
+  assert.ok(view.warnings.every((x) => x.startsWith('image https://img.example/')));
+});
+
+test('worker: a picture that could not be made → the frame alone, a plain warning, the shot still ready', async () => {
+  const db = fakeDb();
+  await queuedShot(db, { images: [] });
+  const w = workerDeps(db);
+  const g = withGenerator(w, { fails: true });
+  const r = await processShot(w.deps, ID);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(g.calls.length, 1);
+  assert.equal(w.rendered.length, 0); // rendered over the frame alone
+  const job = db.raw(SHOTS, ID);
+  assert.equal(job.status, 'ready');
+  assert.equal(job.generatedImage, undefined);
+  assert.ok(job.warnings.some((x) => x.includes('RESOURCE_EXHAUSTED'))); // kept for us
+  assert.ok(![...w.uploads.keys()].some((k) => k.includes('generated')));
+  const view = shotView(ID, job);
+  assert.equal(view.generated_image, false);
+  assert.deepEqual(view.warnings, ['image generation failed: the video uses the frame alone']);
+  assert.equal(w.settled.length, 1);
+  assert.equal(w.settled[0].extra.imageCostUsd, 0); // a failed picture is not billed
+});
+
+test('worker: generate_image false → no picture is made; the customer images present → none is made either', async () => {
+  const off = validateShotRequest({ ...BODY, generate_image: false }, { studio: STUDIO, assets: [], nowMs: T0 });
+  assert.equal(off.shot.generateImage, false);
+  const on = validateShotRequest(BODY, { studio: STUDIO, assets: [], nowMs: T0 });
+  assert.equal('generateImage' in on.shot, false); // default on, and not stored (old idempotency hashes still match)
+  const bad = validateShotRequest({ ...BODY, generate_image: 'no' }, { studio: STUDIO, assets: [], nowMs: T0 });
+  assert.deepEqual(bad.errors.map((e) => e.field), ['generate_image']);
+
+  const db = fakeDb();
+  await queuedShot(db, { images: [], generate_image: false });
+  const w = workerDeps(db);
+  const g = withGenerator(w);
+  const r = await processShot(w.deps, ID);
+  assert.equal(r.ok, true, r.error);
+  assert.equal(g.calls.length, 0);
+  assert.equal(w.rendered.length, 0);
+  assert.equal(shotView(ID, db.raw(SHOTS, ID)).generated_image, false);
+  assert.deepEqual(shotView(ID, db.raw(SHOTS, ID)).warnings, []);
+
+  const db2 = fakeDb();
+  await queuedShot(db2); // one of the two customer images fetches
+  const w2 = workerDeps(db2);
+  const g2 = withGenerator(w2);
+  assert.equal((await processShot(w2.deps, ID)).ok, true);
+  assert.equal(g2.calls.length, 0);
+});
+
+test('picture model call: prompt rules, 4:3 for the picture window, configured model; errors and empty answers throw', async () => {
+  const p = shotImagePrompt({ headline: 'ஈரோட்டில் கனமழை', sentences: ['ஒன்று.', 'இரண்டு.'], language: 'ta' });
+  assert.match(p, /no text, letters/i);
+  assert.match(p, /logos/);
+  assert.match(p, /identifiable person/);
+  assert.match(p, /4:3/);
+  assert.match(p, /Tamil/);
+  assert.ok(p.includes('ஈரோட்டில் கனமழை') && p.includes('ஒன்று. இரண்டு.'));
+
+  const seen = [];
+  const img = Buffer.alloc(3000, 1).toString('base64');
+  const ai = (resp) => ({ models: { generateContent: async (req) => { seen.push(req); if (resp instanceof Error) throw resp; return resp; } } });
+  const ok = await generateShotImage({ headline: 'h', sentences: ['s.'], language: 'en' },
+    { ai: ai({ candidates: [{ content: { parts: [{ text: 'here' }, { inlineData: { data: img, mimeType: 'image/png' } }] } }] }) });
+  assert.equal(ok.bytes.length, 3000);
+  assert.equal(ok.mimeType, 'image/png');
+  assert.equal(seen[0].model, geminiImageModel());
+  assert.equal(geminiImageModel(), process.env.GEMINI_IMAGE_MODEL || 'gemini-nano-banana-3');
+  assert.deepEqual(seen[0].config.imageConfig, { aspectRatio: '4:3' });
+  assert.deepEqual(seen[0].config.responseModalities, ['TEXT', 'IMAGE']);
+
+  await assert.rejects(generateShotImage({ headline: 'h', sentences: [] }, { ai: ai(new Error('403 PERMISSION_DENIED')) }), (e) => e instanceof ShotImageError && e.reason === 'api');
+  await assert.rejects(generateShotImage({ headline: 'h', sentences: [] }, { ai: ai({ promptFeedback: { blockReason: 'SAFETY' } }) }), (e) => e.reason === 'blocked');
+  await assert.rejects(generateShotImage({ headline: 'h', sentences: [] }, { ai: ai({ candidates: [{ finishReason: 'IMAGE_SAFETY', content: { parts: [] } }] }) }), (e) => e.reason === 'blocked');
+  await assert.rejects(generateShotImage({ headline: 'h', sentences: [] }, { ai: ai({ candidates: [{ content: { parts: [{ text: 'no' }] } }] }) }), (e) => e.reason === 'empty');
+  await assert.rejects(generateShotImage({ headline: 'h', sentences: [] }, { ai: null }), (e) => e.reason === 'not_configured');
+});
+
+test('shot price: a generated picture adds its cost × (2 + GST)', () => {
+  assert.equal(shotImageCostUsd({ count: 0 }), 0);
+  assert.equal(shotImageCostUsd({ count: 1 }), SHOT_GENERATED_IMAGE_USD);
+  const base = shotChargePaise({ ttsCostUsd: 0.001, renderCostUsd: 0.01 }, { rate: 90 });
+  const withPic = shotChargePaise({ ttsCostUsd: 0.001, imageCostUsd: shotImageCostUsd({ count: 1 }), renderCostUsd: 0.01 }, { rate: 90 });
+  assert.equal(withPic, Math.ceil((0.001 + 0.01 + SHOT_GENERATED_IMAGE_USD) * 2.18 * 90 * 100));
+  assert.ok(withPic > base);
 });

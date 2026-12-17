@@ -6,11 +6,12 @@
  *   validateShotRequest()  pure; every problem in one 400 with field details
  *   createShot()           shotJobs/{id} (status queued); idempotent on idempotency_key
  *   processShot()          the worker (handlers/shots.js, Firestore-triggered like reelJobs):
- *                          one TTS take → shotRender.renderShot → Storage → meter → media library
+ *                          one TTS take → pictures (one made with Nano Banana 3 when none is usable,
+ *                          shotImage.js) → shotRender.renderShot → Storage → meter → media library
  *                          → optional publish post
  *   shotView()             the API shape
  *
- * Billing: cost-plus per shot (shared/billing.js shotChargePaise), settled through the shared meter
+ * Billing: cost-plus per shot (shared/billing.js shotChargePaise, a generated picture included), settled through the shared meter
  * (service news_shot, idempotent on the shot id). A failed shot bills nothing.
  */
 import os from 'node:os';
@@ -23,7 +24,7 @@ import { listAssets, recordMedia } from './library.js';
 import { BULLETIN_DIRECTION_TA, BULLETIN_DIRECTION_EN, pcmSeconds } from './tts.js';
 import { splitSentences, buildSegments, dateLabel } from './shotRender.js';
 import { validatePostRequest } from '../publish/validate.js';
-import { shotChargePaise, shotTtsCostUsd, shotRenderCostUsd } from '../../shared/billing.js';
+import { shotChargePaise, shotTtsCostUsd, shotRenderCostUsd, shotImageCostUsd } from '../../shared/billing.js';
 
 export const SHOTS = 'shotJobs';
 export const SHOT_IDEMPOTENCY = 'shotIdempotency';
@@ -97,6 +98,13 @@ export function validateShotRequest(body, { studio = {}, assets = [], nowMs = Da
     }
   }
 
+  // generate_image: make a picture when the shot has no usable one (default on).
+  let generateImage = true;
+  if (body.generate_image != null) {
+    if (typeof body.generate_image !== 'boolean') err('generate_image', 'generate_image must be true or false.');
+    else generateImage = body.generate_image;
+  }
+
   let breaking = false;
   if (body.breaking != null) {
     if (typeof body.breaking !== 'boolean') err('breaking', 'breaking must be true or false.');
@@ -145,6 +153,9 @@ export function validateShotRequest(body, { studio = {}, assets = [], nowMs = Da
       idempotencyKey: idem || null,
       voice: sel.voice, music: sel.music ? pickAsset(sel.music) : null, background: pickAsset(sel.background),
       publish,
+      // Stored only when switched off, so a default request hashes as before (idempotency_key replays
+      // sent before this field existed still match).
+      ...(generateImage ? {} : { generateImage: false }),
     },
   };
 }
@@ -197,10 +208,13 @@ export function shotView(id, d) {
     thumbnail_url: d.thumbnailUrl || null,
     duration_sec: d.durationSec ?? null,
     charged_inr: d.chargedPaise != null ? d.chargedPaise / 100 : null,
+    // true when the picture in the video was made by AI because the shot had no usable picture.
+    generated_image: !!d.generatedImage,
     ...(d.freeTrial ? { free_trial: true } : {}),
     publish: d.publish ? { targets: d.publish.targets, post_id: d.postId || null, error: d.publishError || null } : null,
     error: d.status === 'failed' ? d.error || 'The video could not be made.' : null,
-    // Pictures that could not be fetched were skipped; tell the customer which (internal ones stay internal).
+    // Pictures that could not be fetched were skipped, or no picture could be made; tell the customer
+    // (internal ones, such as the picture model's own error, stay internal).
     warnings: (d.warnings || []).filter((w) => String(w).startsWith('image ')),
     ...(d.readyAtMs ? { ready_at: new Date(d.readyAtMs).toISOString() } : {}),
   };
@@ -226,7 +240,9 @@ async function fetchBytes(fetch, url, { maxBytes = LIMITS.IMAGE_BYTES, timeoutMs
 const initialsOf = (name) => String(name || 'B').split(/\s+/).filter(Boolean).slice(0, 2).map((w) => [...w][0]).join('').toUpperCase() || 'B';
 
 /**
- * Render one queued shot. deps: { db, storage, fetch, synth, render, poster, settle, createPost, now, tmpDir }
+ * Render one queued shot. deps: { db, storage, fetch, synth, generateImage, render, poster, settle, createPost, now, tmpDir }
+ * `generateImage({ headline, sentences, language })` → { bytes, mimeType, model } makes the picture when
+ * the shot has none that could be used (left out: no picture is made).
  * Never throws for a bad shot: the job ends 'failed' with a plain-words error and nothing is billed.
  */
 export async function processShot(deps, id) {
@@ -260,6 +276,24 @@ export async function processShot(deps, id) {
     const pictures = [];
     for (const u of job.images || []) {
       try { pictures.push(await fetchBytes(deps.fetch, u)); } catch (e) { warnings.push(`image ${u.slice(0, 80)}: ${e.message}`); }
+    }
+    // No usable picture: make one from the story (unless the customer switched it off). A failure here
+    // never fails the shot: the frame is used alone and the customer gets a plain warning.
+    let generated = null;
+    if (!pictures.length && job.generateImage !== false && deps.generateImage) {
+      try {
+        const g = await deps.generateImage({ headline: job.headline, sentences: job.sentences, language: job.language });
+        const ext = /png/.test(g.mimeType) ? 'png' : /webp/.test(g.mimeType) ? 'webp' : 'jpg';
+        const storagePath = `shots/${job.orgId}/${id}/generated.${ext}`;
+        const local = path.join(dir, `generated.${ext}`);
+        await fs.writeFile(local, g.bytes);
+        const { url } = await storage.uploadFile(storagePath, local, g.mimeType || 'image/jpeg');
+        pictures.push(g.bytes);
+        generated = { url, storagePath, model: g.model || null };
+      } catch (e) {
+        warnings.push('image generation failed: the video uses the frame alone');
+        warnings.push(`picture model: ${String(e?.message || e).slice(0, 200)}`); // internal: not shown to the customer
+      }
     }
     let logo = null;
     try {
@@ -303,28 +337,30 @@ export async function processShot(deps, id) {
     const renderSec = (now() - started) / 1000;
     const ttsCostUsd = shotTtsCostUsd({ engine: take.engine || job.voice?.engine, chars: take.chars ?? segs.join(' ').length, seconds: voiceSec });
     const renderCostUsd = shotRenderCostUsd({ seconds: renderSec, ...WORKER });
+    const imageCostUsd = shotImageCostUsd({ count: generated ? 1 : 0 });
     // A fixed per-org price wins (organisations/{id}.pricing.news_shot, paise; OrcaTek ₹36 from 16 Dec 2026);
     // otherwise cost-plus. The wallet is ex-GST: GST is billed on the top-up invoice.
     const fixed = org.pricing?.news_shot;
-    const pricePaise = Number.isInteger(fixed) && fixed >= 0 ? fixed : shotChargePaise({ ttsCostUsd, imageCostUsd: 0, renderCostUsd });
+    const pricePaise = Number.isInteger(fixed) && fixed >= 0 ? fixed : shotChargePaise({ ttsCostUsd, imageCostUsd, renderCostUsd });
     const settled = await deps.settle({
       db, orgId: job.orgId, service: 'news_shot', idempotencyKey: id, qty: 1, pricePaiseOverride: pricePaise,
       description: `News shot video (${job.headline.slice(0, 60)})`,
-      extra: { shotId: id, ttsCostUsd, renderCostUsd, renderSec: Math.round(renderSec), engine: take.engine || null },
+      extra: { shotId: id, ttsCostUsd, imageCostUsd, renderCostUsd, renderSec: Math.round(renderSec), engine: take.engine || null, generatedImages: generated ? 1 : 0 },
     });
     const chargedPaise = settled?.waived ? 0 : pricePaise;
 
     const readyAtMs = now();
     await ref.update({
       status: 'ready', videoUrl, thumbnailUrl, storagePath: videoPath, durationSec: r.durationSec, chargedPaise,
-      cost: { ttsUsd: ttsCostUsd, renderUsd: renderCostUsd, renderSec: Math.round(renderSec) }, warnings, readyAtMs, updatedAtMs: readyAtMs,
+      cost: { ttsUsd: ttsCostUsd, imageUsd: imageCostUsd, renderUsd: renderCostUsd, renderSec: Math.round(renderSec) }, warnings, readyAtMs, updatedAtMs: readyAtMs,
+      ...(generated ? { generatedImage: generated } : {}),
     });
     await recordMedia(db, {
       orgId: job.orgId, kind: 'shot', title: job.headline, createdAtMs: job.createdAtMs, durationSec: r.durationSec,
       voice: job.voice, music: job.music ? { number: job.music.number, name: job.music.name } : null,
       background: { number: job.background.number, name: job.background.name }, chargedPaise,
       url: videoUrl, thumbnailUrl, storagePath: videoPath, source: { type: 'shot', id },
-      tags: { language: job.language, breaking: !!job.breaking },
+      tags: { language: job.language, breaking: !!job.breaking, ...(generated ? { generatedImage: true } : {}) },
     }).catch(() => {});
 
     // 5. optional hand-off to the publishing pipeline

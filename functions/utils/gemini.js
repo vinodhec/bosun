@@ -11,6 +11,11 @@ import { GoogleGenAI } from '@google/genai';
 
 export const GEMINI_FLASH_LITE = 'gemini-2.5-flash-lite'; // cheap workhorse — classify/extract
 export const GEMINI_FLASH = 'gemini-2.5-flash';           // step up when a task needs more nuance
+// Picture model (Nano Banana 3) — the news-shot worker makes a picture with it when a shot has none
+// (utils/studio/shotImage.js). Override with GEMINI_IMAGE_MODEL in the function env; read it through
+// geminiImageModel() so the override is picked up at call time.
+export const GEMINI_IMAGE_MODEL_DEFAULT = 'gemini-nano-banana-3';
+export const geminiImageModel = () => process.env.GEMINI_IMAGE_MODEL || GEMINI_IMAGE_MODEL_DEFAULT;
 
 let _client = null;
 
