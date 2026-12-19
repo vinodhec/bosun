@@ -176,3 +176,41 @@ test('Studio catalogue: members see the tutorial pick (number and name, no price
   assert.deepEqual(c.tutorial_voice, { number: 2, name: 'Harini', picked_at_ms: NOW + 5 });
   assert.ok(!PRICE_RE.test(JSON.stringify(c.tutorial_voice)));
 });
+
+test('sample sets: an org with studio.voiceSampleSet plays its own clip per voice; missing clip, unknown or no set → generic; still no price or engine', async () => {
+  const SET = 'maadiveedu-post-property';
+  const db = setup({ premium: true });
+  const { token } = await link(db);
+  // No set: every voice plays the generic sample.
+  const plain = (await call(db, { token })).body;
+  assert.ok(plain.voices.every((x) => x.sample_url === `/studio/voices/v${x.number}.mp3`));
+  // Set present: each listed voice plays the set's clip.
+  db.docs.get(`organisations/${ORG}`).studio.voiceSampleSet = SET;
+  const v = (await call(db, { token })).body;
+  for (const x of v.voices) {
+    const want = C.VOICE_SAMPLE_SETS[SET].includes(x.number) ? `/studio/voices/sets/${SET}/v${x.number}.mp3` : `/studio/voices/v${x.number}.mp3`;
+    assert.equal(x.sample_url, want, `voice ${x.number}`);
+  }
+  assert.equal(v.voices.find((x) => x.number === 23).sample_url, `/studio/voices/sets/${SET}/v23.mp3`);
+  assert.deepEqual(Object.keys(v.voices[0]).sort(), ['gender', 'name', 'number', 'premium', 'sample_url', 'tone']);
+  assert.ok(!PRICE_RE.test(JSON.stringify(v)), JSON.stringify(v));
+  // A voice with no file in the set keeps the generic sample.
+  const partial = { 'some-set': [23] };
+  assert.equal(C.sampleUrlFor(C.findVoice(23), 'some-set', partial), '/studio/voices/sets/some-set/v23.mp3');
+  assert.equal(C.sampleUrlFor(C.findVoice(1), 'some-set', partial), '/studio/voices/v1.mp3');
+  // An unknown set name, or junk, is the generic sample (never a made-up path).
+  for (const bad of ['no-such-set', '../x', 'toString', '__proto__', 7, null]) {
+    db.docs.get(`organisations/${ORG}`).studio.voiceSampleSet = bad;
+    const b = (await call(db, { token })).body;
+    assert.ok(b.voices.every((x) => x.sample_url === `/studio/voices/v${x.number}.mp3`), String(bad));
+  }
+});
+
+test('sample sets: the Studio catalogue uses the org set too; members of other orgs do not', () => {
+  const SET = 'maadiveedu-post-property';
+  const withSet = C.catalogueView({ studio: { voiceSampleSet: SET }, assets: [], premium: true });
+  assert.equal(withSet.voices.find((x) => x.number === 2).sample_url, `/studio/voices/sets/${SET}/v2.mp3`);
+  assert.equal(withSet.voices.find((x) => x.number === 23).sample_url, `/studio/voices/sets/${SET}/v23.mp3`);
+  const plain = C.catalogueView({ studio: {}, assets: [] });
+  assert.ok(plain.voices.every((x) => x.sample_url === `/studio/voices/v${x.number}.mp3`));
+});

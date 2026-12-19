@@ -87,3 +87,15 @@ test('the catalogue view shows numbers and defaults, never storage paths', () =>
   assert.equal(v.music_default, 50);
   assert.ok(!JSON.stringify(v).includes('storagePath') && !JSON.stringify(v).includes('studio/o/'));
 });
+
+test('every voice a sample set lists has its file under public/ (and only real voices are listed)', () => {
+  for (const [set, nums] of Object.entries(C.VOICE_SAMPLE_SETS)) {
+    assert.match(set, C.SAMPLE_SET_RE);
+    for (const n of nums) {
+      assert.ok(C.ALL_VOICES.some((v) => v.number === n), `${set}: voice ${n} does not exist`);
+      const url = C.sampleUrlFor(C.ALL_VOICES.find((v) => v.number === n), set);
+      assert.equal(url, `/studio/voices/sets/${set}/v${n}.mp3`);
+      assert.ok(fs.existsSync(new URL(`../../../public${url}`, import.meta.url)), url);
+    }
+  }
+});

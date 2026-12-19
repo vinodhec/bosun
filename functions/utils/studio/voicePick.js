@@ -17,7 +17,7 @@
  * Pure apart from the injected `db`; the HTTP binding is handlers/voicePick.js.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { voicesFor, findVoice } from './catalogue.js';
+import { voicesFor, findVoice, sampleUrlFor } from './catalogue.js';
 import { featureOn, ADMIN_AUDIT } from '../features.js';
 import { logActivity } from './access.js';
 import { AdminOpError } from './adminOps.js';
@@ -88,12 +88,16 @@ export async function resolveVoicePickLink(db, token, nowMs = Date.now()) {
   return { ref, link, orgRef, org: orgSnap.data() };
 }
 
-/** What the guest page shows. Voices: premium first, then by number. No price, cost or engine. */
+/**
+ * What the guest page shows. Voices: premium first, then by number. No price, cost or engine. A voice
+ * plays the org's own sample when its `studio.voiceSampleSet` has one (catalogue.js sampleUrlFor).
+ */
 export function voicePickView({ org, link }) {
   const premium = featureOn(org, 'premiumVoices');
+  const set = org?.studio?.voiceSampleSet;
   const voices = [...voicesFor(premium)]
     .sort((a, b) => (Number(!!b.premium) - Number(!!a.premium)) || a.number - b.number)
-    .map((v) => ({ number: v.number, name: v.name, gender: v.gender, tone: v.tone, sample_url: v.sample, premium: !!v.premium }));
+    .map((v) => ({ number: v.number, name: v.name, gender: v.gender, tone: v.tone, sample_url: sampleUrlFor(v, set), premium: !!v.premium }));
   return {
     org_name: orgNameOf(org),
     expires_at_ms: link.expiresAtMs,

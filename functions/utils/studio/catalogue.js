@@ -73,6 +73,24 @@ export const ALL_VOICES = [...VOICES, ...PREMIUM_VOICES].sort((a, b) => a.number
 /** The voices an org may use: the standard ones, plus the premium ones when its switch is on. */
 export const voicesFor = (premium = false) => (premium ? ALL_VOICES : VOICES);
 
+/**
+ * Per-org voice samples (founder 19 Dec 2026): an org whose `studio.voiceSampleSet` names a set
+ * here hears every listed voice read a line from its own videos (MaadiVeedu: the opening of its
+ * Tamil "Post Property" tutorial) instead of the generic news line. The files are
+ * public/studio/voices/sets/<set>/v{n}.mp3, made by scripts/studio-voice-sample-set.mjs; a voice
+ * not listed (or an unknown set) keeps its generic sample. Set it with scripts/voice-sample-set.mjs.
+ */
+export const VOICE_SAMPLE_SETS = {
+  // The opening of the Tamil "Post Property" tutorial, every voice (made 19 Dec 2026).
+  'maadiveedu-post-property': [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+};
+export const SAMPLE_SET_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+/** The sample a voice plays for an org with sample set `set` (its `studio.voiceSampleSet`). */
+export function sampleUrlFor(v, set, sets = VOICE_SAMPLE_SETS) {
+  const list = typeof set === 'string' && SAMPLE_SET_RE.test(set) && Object.hasOwn(sets, set) ? sets[set] : null;
+  return list && list.includes(v.number) ? `/studio/voices/sets/${set}/v${v.number}.mp3` : v.sample;
+}
+
 const index = (list) => ({ byName: new Map(list.map((v) => [v.name.toLowerCase(), v])), byNumber: new Map(list.map((v) => [v.number, v])) });
 const STANDARD_INDEX = index(VOICES);
 const ALL_INDEX = index(ALL_VOICES);
@@ -287,7 +305,7 @@ export function catalogueView({ studio, assets, premium = false }) {
   const dbb = defaultBackgroundNumber(studio, assets, { breaking: true });
   return {
     voices: voicesFor(premium).map((v) => ({
-      number: v.number, name: v.name, gender: v.gender, tone: v.tone, engine: v.engine, sample_url: v.sample,
+      number: v.number, name: v.name, gender: v.gender, tone: v.tone, engine: v.engine, sample_url: sampleUrlFor(v, studio?.voiceSampleSet),
       default_for: d.male === v.number ? 'male' : d.female === v.number ? 'female' : null,
       ...(v.premium ? { premium: true } : {}),
     })),
