@@ -84,8 +84,11 @@ export const ACTIONS = {
   catalogue: {
     async run(c, _d, { db }) {
       const { view } = await loadCatalogue(db, c.orgId, c.org);
+      // The voice picked for tutorial videos on the guest link (utils/studio/voicePick.js), if any.
+      const tv = c.org.studio?.tutorialVoice;
       return {
         ...view,
+        tutorial_voice: tv?.number ? { number: tv.number, name: tv.name || null, picked_at_ms: tv.pickedAtMs || null } : null,
         upload: Object.fromEntries(Object.entries(UPLOAD_RULES).map(([k, r]) => [k, { max_bytes: r.maxBytes, types: Object.keys(r.types) }])),
         upload_prefix: stagingPrefix(c.orgId, c.uid),
       };

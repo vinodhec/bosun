@@ -98,6 +98,11 @@ function Voices({ orgId, cat, usage, totalVoiced, unit, canManage, onSaved }) {
         {hasPremium && (
           <p className="text-xs text-ink-muted">Premium voices are used in tutorial and full videos; reels use a standard voice.</p>
         )}
+        {cat.tutorial_voice && (
+          <p className="text-sm text-ink-soft">
+            Picked for tutorials: <span className="font-semibold text-ink">voice {cat.tutorial_voice.number}{cat.tutorial_voice.name ? ` (${cat.tutorial_voice.name})` : ''}</span>
+          </p>
+        )}
         {(hidden > 0 || showAll) && (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAll((s) => !s)}>
             {showAll ? 'Show fewer voices' : `Show all ${cat.voices.length} voices`}

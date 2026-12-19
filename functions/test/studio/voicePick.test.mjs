@@ -162,3 +162,17 @@ test('POST: bad input, wrong method, big body, non-JSON and the per-link rate li
   assert.ok(Number(last.headers['retry-after']) > 0);
   assert.equal((await call(db, { method: 'POST', token, body: { voice: 1 }, nowMs: NOW + VP.PICK_WINDOW_MS })).statusCode, 200);
 });
+
+test('Studio catalogue: members see the tutorial pick (number and name, no price); absent until one is made', async () => {
+  const { runStudioAction } = await import('../../utils/studio/actions.js');
+  const db = setup();
+  await db.collection('users').doc('mem').set({ email: 'mem@test.in', orgIds: [ORG], activeOrgId: ORG });
+  const deps = { db, storage: null, key: () => null, env: {}, now: () => NOW };
+  const cat = () => runStudioAction(deps, { uid: 'mem', token: { email: 'mem@test.in' } }, { action: 'catalogue' });
+  assert.equal((await cat()).tutorial_voice, null);
+  const { token } = await link(db);
+  await call(db, { method: 'POST', token, body: { voice: 2 }, nowMs: NOW + 5 });
+  const c = await cat();
+  assert.deepEqual(c.tutorial_voice, { number: 2, name: 'Harini', picked_at_ms: NOW + 5 });
+  assert.ok(!PRICE_RE.test(JSON.stringify(c.tutorial_voice)));
+});
