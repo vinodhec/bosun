@@ -18,7 +18,8 @@ is `docs/CUSTOMER_API.md`.
 | Library (media, uploads, defaults, costs, team) | `functions/utils/studio/library.js`, `storage.js` |
 | Voices (TTS) | `functions/utils/studio/tts.js` (Gemini and ElevenLabs, one shape) |
 | News videos | `utils/studio/shots.js`, `shotRender.js`, `api.js`, `handlers/shots.js` (see CUSTOMER_API.md) |
-| Scripts | `scripts/studio-seed-org.mjs` + `scripts/studio-seeds/*.json`, `scripts/studio-backfill-media.mjs`, `scripts/studio-voice-samples.mjs` |
+| Scripts | `scripts/studio-seed-org.mjs` + `scripts/studio-seeds/*.json`, `scripts/studio-backfill-media.mjs`, `scripts/studio-voice-samples.mjs`, `scripts/voice-pick-link.mjs` |
+| Guest voice pick (no login) | `src/pages/VoicePick.jsx` (`/voices/:token`), `functions/utils/studio/voicePick.js`, `handlers/voicePick.js` (see 11) |
 | Tests | `functions/test/studio/*.test.mjs` (in `cd functions && npm test`) |
 
 ## 2. Tabs and feature switches
@@ -105,6 +106,7 @@ Every voice, music track and background has a short number that never changes an
 | `shotJobs/{sht_…}` | news video jobs | members of `orgId` |
 | `studioActivity/{id}` | the org's activity log | members of `orgId` |
 | `shotIdempotency`, `adminAudit` | backend only | nobody |
+| `voicePickLinks/{sha256(token)}` | guest voice-pick links: `orgId`, `expiresAtMs`, `createdBy`, `revokedAtMs`, pick counter | nobody |
 | `orgSecrets/{orgId}` | platform app secrets (encrypted), signing secret | nobody (never returned) |
 | Storage `studio-uploads/{orgId}/{uid}/{file}` | the browser's upload staging; music ≤ 10 MB audio, pictures ≤ 5 MB JPEG/PNG/WebP | the uploader |
 | Storage `studio/{orgId}/{music,backgrounds,brand}/…` | filed library items (moved here by the callable) | members |
@@ -182,3 +184,39 @@ each org's owner on the Admin page (role selector) or with `adminSetUserOrgRole`
 
 Voice samples for 9–24 are in `public/studio/voices/` (made once with
 `scripts/studio-voice-samples.mjs`, a paid call per voice; do not re-run without need).
+
+## 11. Guest voice pick (tutorial videos)
+
+A no-login page the operator sends on WhatsApp so a client can play every voice their org may use and
+pick ONE for their tutorial videos (founder 19 Dec 2026; first for MaadiVeedu).
+
+- **Link**: `https://bosun-76bba.web.app/voices/<32-hex token>`. Same token style as the invoice and
+  dues links (`utils/invoiceShare.js`), but only a SHA-256 of the token is stored (the doc id of
+  `voicePickLinks/{hash}`, with `orgId`, `expiresAtMs`, `createdBy`), so the URL is shown once. Links
+  expire (14 days by default, up to 60) and can be revoked; a new link does not revoke older ones.
+- **Make / revoke** (operators): callables `adminVoicePickLink({ orgId, days })` → `{ url, expiresAtMs }`
+  and `adminVoicePickLinkRevoke({ orgId })` (every live link of the org), or the script:
+
+  ```bash
+  node scripts/voice-pick-link.mjs <orgId> [--days N] --project bosun-76bba          # prints the URL
+  node scripts/voice-pick-link.mjs <orgId> --revoke --project bosun-76bba            # revoke all of the org's links
+  ```
+  Uses Application Default Credentials. Both write an `adminAudit` row.
+- **Endpoint**: Hosting rewrites `/api/voice-pick/**` to the public function `voicePick` (same origin,
+  no CORS). `GET` → `{ org_name, expires_at_ms, voices: [{ number, name, gender, tone, sample_url,
+  premium }], current }`; `POST {"voice": n}` → saves and returns the same view. The voice is checked
+  against `voicesFor(premiumVoices switch)`: a premium voice is refused while the switch is off. An
+  unknown, expired or revoked link is a plain 404. Bodies over 512 bytes are refused; 20 picks per link
+  per 10 minutes. Never cached or indexed (`X-Robots-Tag` on the API and on `/voices/**`, meta robots
+  on the page).
+- **What a pick writes**: `organisations/{orgId}.studio.tutorialVoice = { number, name, premium,
+  pickedAtMs, via: 'guest-link' }`, an `adminAudit` row (`action: 'studio.tutorialVoice'`, before /
+  after) and a line in the org's activity. It never changes `studio.voices`, so reels and news
+  videos keep their defaults.
+- **Page**: Female and Male groups, premium voices first with the "Premium" pill, play + Choose on
+  every row, one sample at a time, the current pick shown on load and highlighted after choosing
+  ("Voice N chosen. You can change it until <date>"). No price, cost or credits anywhere on the page
+  or in the API it reads.
+- **Studio**: the Voices tab shows "Picked for tutorials: voice N (Name)" to every member once a pick
+  exists (`tutorial_voice` in the `catalogue` action). Nothing renders a video from it yet: tutorial
+  videos are made by Bosun with that voice.

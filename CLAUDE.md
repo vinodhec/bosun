@@ -685,6 +685,10 @@ customer is named in code: per-org data lives in `organisations/{orgId}` (`featu
   offered only to an org with the `premiumVoices` switch (off by default; founder 19 Dec 2026), else
   the "no longer offered" field error as after their 16 Dec removal. Reels fall back to the built-in voice of the same gender (1 or 5). The
   Studio shows a "Premium" pill and never a voice price. `ELEVENLABS_API_KEY` is bound only to `processShotJob`.
+- **Guest voice pick** (`/voices/<token>`, no login): an operator link (`adminVoicePickLink` or
+  `scripts/voice-pick-link.mjs`; only a hash of the token is stored, expires in 14 days) where the
+  client picks one voice for tutorial videos → `studio.tutorialVoice` (never `studio.voices`). Public
+  function `voicePick` behind the Hosting rewrite `/api/voice-pick/**`. CUSTOMER_STUDIO.md §11.
 - **News videos** (`POST /api/v1/shots`, same `X-API-Key` as publishing; Hosting rewrite `/api/v1/**`
   → `publishApi`): `shotJobs/{id}` → `processShotJob` (Firestore trigger, 2 vCPU / 4 GiB) →
   `shotRender.js` (canvas frames + ffmpeg, a port of the ETN prototype) → Storage `shots/{orgId}/` →
