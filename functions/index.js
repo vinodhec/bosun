@@ -53,6 +53,9 @@ export {
   adminReceivables,
   adminInvoiceShareLink,
   adminDuesShareLink,
+  // Guest voice-pick link for an org's tutorial voice (utils/studio/voicePick.js).
+  adminVoicePickLink,
+  adminVoicePickLinkRevoke,
 } from './handlers/admin.js';
 
 // Auto top-up (credit line): an org's balance falling below its threshold credits the configured
@@ -228,3 +231,5 @@ export { publishApi, publishPostCreated, publishWorker, publishMaintenance } fro
 export { studio } from './handlers/studio.js';
 // News shots (POST /api/v1/shots → shotJobs/{id}); utils/studio/shots.js, docs/CUSTOMER_API.md.
 export { processShotJob } from './handlers/shots.js';
+// Guest page /voices/<token>: an org's client plays the voices and picks one for tutorial videos.
+export { voicePick } from './handlers/voicePick.js';

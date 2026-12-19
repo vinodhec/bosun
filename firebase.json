@@ -5,6 +5,7 @@
     "rewrites": [
       { "source": "/i/**", "function": { "functionId": "publicInvoice", "region": "asia-south1" } },
       { "source": "/d/**", "function": { "functionId": "publicDues", "region": "asia-south1" } },
+      { "source": "/api/voice-pick/**", "function": { "functionId": "voicePick", "region": "asia-south1" } },
       { "source": "/api/publish/**", "function": { "functionId": "publishApi", "region": "asia-south1" } },
       { "source": "/api/v1/**", "function": { "functionId": "publishApi", "region": "asia-south1" } },
       { "source": "/oauth/**", "function": { "functionId": "publishApi", "region": "asia-south1" } },
@@ -15,6 +16,13 @@
       {
         "source": "**",
         "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
+      },
+      {
+        "source": "/voices/**",
+        "headers": [
+          { "key": "X-Robots-Tag", "value": "noindex, nofollow" },
+          { "key": "Referrer-Policy", "value": "no-referrer" }
+        ]
       },
       {
         "source": "**/*.@(js|css|svg|png|jpg|jpeg|gif|webp|woff2|ico|map)",

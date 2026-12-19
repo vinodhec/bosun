@@ -6,6 +6,7 @@ import { applyFixAward, applyShipAward, emptyMember } from '../utils/gamificatio
 import { requireAdmin } from '../utils/admin.js';
 import { newOrgFeatures, featureRows } from '../utils/features.js';
 import { setOrgFeature, setUserOrgRole, AdminOpError } from '../utils/studio/adminOps.js';
+import { createVoicePickLink, revokeVoicePickLinks } from '../utils/studio/voicePick.js';
 import { renderInvoiceHtml, invoiceSummary, buildServiceInvoiceRecord, shareUrlFor, shareMessageFor, duesUrlFor, duesMessageFor } from '../utils/invoice.js';
 import { receivablesSummary, paymentSummary } from '../utils/payments.js';
 import { recordPayment, deletePayment } from '../utils/receivables.js';
@@ -223,6 +224,21 @@ export const adminDuesShareLink = onCall({ region: REGION }, async (request) => 
   const url = duesUrlFor(token);
   const name = snap.data().billing?.legalName || snap.data().name || '';
   return { orgId, url, totalDueInr, count: dues.length, message: duesMessageFor(name, totalDueInr, dues.length, url) };
+});
+
+// Operator: a guest "pick a voice for your tutorial videos" link for an org (/voices/<token>, no
+// login; utils/studio/voicePick.js). Returns the URL once — only a hash of the token is stored.
+// Expires after `days` (default 14). Audited.
+export const adminVoicePickLink = onCall({ region: REGION }, async (request) => {
+  const by = requireAdmin(request);
+  const d = request.data || {};
+  return adminOp(() => createVoicePickLink(getFirestore(), { orgId: d.orgId, days: d.days, by }));
+});
+
+// Operator: revoke every live voice-pick link of an org (they stop working at once). Audited.
+export const adminVoicePickLinkRevoke = onCall({ region: REGION }, async (request) => {
+  const by = requireAdmin(request);
+  return adminOp(() => revokeVoicePickLinks(getFirestore(), { orgId: request.data?.orgId, by }));
 });
 
 // Operator: configure an org's AUTO TOP-UP — a credit line: when the balance falls below

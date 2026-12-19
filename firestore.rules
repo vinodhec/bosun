@@ -229,6 +229,13 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Guest voice-pick links (utils/studio/voicePick.js): a hash of the token + org + expiry. Read
+    // and written only by the voicePick function and operator callables. Same as the default deny,
+    // spelled out so nobody opens it by accident.
+    match /voicePickLinks/{id} {
+      allow read, write: if false;
+    }
+
     // Default deny everything else.
     match /{document=**} {
       allow read, write: if false;
