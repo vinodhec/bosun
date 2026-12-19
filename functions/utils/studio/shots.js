@@ -60,7 +60,7 @@ export function headlineLines(headline, given = null) {
  * @returns {{ ok: true, shot } | { ok: false, errors: {field, message}[] }}
  * `catalogue` = { studio, assets } of the org (voice/music/background numbers are checked against it).
  */
-export function validateShotRequest(body, { studio = {}, assets = [], nowMs = Date.now() } = {}) {
+export function validateShotRequest(body, { studio = {}, assets = [], nowMs = Date.now(), premium = false } = {}) {
   const errors = [];
   const err = (field, message) => errors.push({ field, message });
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { ok: false, errors: [{ field: '', message: 'Body must be a JSON object.' }] };
@@ -125,7 +125,8 @@ export function validateShotRequest(body, { studio = {}, assets = [], nowMs = Da
   const idem = s('idempotency_key');
   if (idem === null || len(idem) > 200) err('idempotency_key', 'idempotency_key must be a string of at most 200 characters.');
 
-  const sel = resolveSelection(body, { studio, assets, breaking });
+  // premium: the org's premiumVoices switch (2, 3, 6, 7 render with ElevenLabs only when it is on).
+  const sel = resolveSelection(body, { studio, assets, breaking, premium });
   if (!sel.ok) errors.push(...sel.errors);
 
   // publish: the same fields as POST /api/v1/posts, minus media (the shot is the video).

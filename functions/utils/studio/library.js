@@ -17,8 +17,9 @@
  *   storage.stat(path)        → { bytes, contentType } | null
  *   storage.move(from, to)    → { url }   (sets a download token)
  */
-import { ASSETS, PALETTES, catalogueView, findVoice, nextNumber, musicList, backgroundList } from './catalogue.js';
+import { ASSETS, PALETTES, catalogueView, findVoice, isPremiumVoiceNumber, nextNumber, musicList, backgroundList } from './catalogue.js';
 import { SERVICE_DEFS, METER_LOG } from '../meter.js';
+import { featureOn } from '../features.js';
 import { adminAllowlist } from '../admin.js';
 
 export const MEDIA = 'mediaItems';
@@ -79,7 +80,8 @@ export async function listAssets(db, orgId) {
 export async function loadCatalogue(db, orgId, org = null) {
   const o = org || (await db.collection('organisations').doc(orgId).get()).data() || {};
   const assets = await listAssets(db, orgId);
-  return { studio: o.studio || {}, assets, view: catalogueView({ studio: o.studio || {}, assets }) };
+  const premium = featureOn(o, 'premiumVoices');
+  return { studio: o.studio || {}, assets, view: catalogueView({ studio: o.studio || {}, assets, premium }) };
 }
 
 export class LibraryError extends Error {
@@ -155,9 +157,12 @@ export async function setDefaults(db, orgId, input) {
   const patch = {};
   const v = input?.voices;
   if (v) {
+    // Premium voices (2, 3, 6, 7) only while the org's premiumVoices switch is on.
+    const premium = featureOn(org, 'premiumVoices');
     for (const g of ['male', 'female']) {
       if (v[g] === undefined) continue;
-      const f = findVoice(v[g]);
+      const f = findVoice(v[g], { premium });
+      if (!f && !premium && isPremiumVoiceNumber(v[g])) throw new LibraryError(`Voice ${v[g]} is no longer offered.`, `voices.${g}`);
       if (!f || f.gender !== g) throw new LibraryError(`Voice ${v[g]} is not a ${g} voice.`, `voices.${g}`);
       patch[`studio.voices.${g}`] = f.number;
     }

@@ -40,7 +40,7 @@ import { settleMetered } from '../utils/meter.js';
 import { blocksNewWork } from '../shared/billing.js';
 import { buildReel, uploadReel, makeScratchDir, MAX_PHOTOS } from '../utils/reel.js';
 import { featureOn } from '../utils/features.js';
-import { resolveSelection } from '../utils/studio/catalogue.js';
+import { resolveSelection, reelVoice } from '../utils/studio/catalogue.js';
 import { recordMedia } from '../utils/studio/library.js';
 
 const REGION = 'asia-south1';
@@ -197,15 +197,16 @@ export const reelJobs = onRequest(
       }
       // Voice: "male" | "female" | a Studio voice number; absent = the org's default voice
       // (organisations/{orgId}.studio.voices; MaadiVeedu's default female is 1, Kore, the voice
-      // every reel used before the Studio). Reels speak through Gemini; an ElevenLabs voice falls
-      // back to Kore when that engine is not configured for the reel worker.
-      const sel = resolveSelection({ voice: body.voice }, { studio: org.studio || {}, assets: [], fields: ['voice'] });
+      // every reel used before the Studio). Reels always speak through Gemini: a premium voice
+      // (2, 3, 6, 7; accepted only when the org has premiumVoices on) falls back to voice 1, Kore.
+      const sel = resolveSelection({ voice: body.voice }, { studio: org.studio || {}, assets: [], fields: ['voice'], premium: featureOn(org, 'premiumVoices') });
       if (!sel.ok) {
         logReject('reelJobs', { orgId, status: 400, reason: 'bad-voice', extra: { voice: String(body.voice).slice(0, 20) } });
         res.status(400).json({ error: 'BAD_VOICE', details: sel.errors });
         return;
       }
-      const voice = { number: sel.voice.number, name: sel.voice.name, engine: sel.voice.engine, voiceId: sel.voice.voiceId };
+      const rv = reelVoice(sel.voice);
+      const voice = { number: rv.number, name: rv.name, engine: rv.engine, voiceId: rv.voiceId };
       if (style === 'animated' && !rb) {
         logReject('reelJobs', { orgId, status: 403, reason: 'animated-needs-signed-in-user' });
         res.status(403).json({ error: 'SIGN_IN_REQUIRED' });

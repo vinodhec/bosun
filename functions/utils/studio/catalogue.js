@@ -3,7 +3,8 @@
  * stable NUMBER a customer can send through the API ("voice": 3, "music": 51, "background": 2).
  *
  *   voices       numbered in a fixed order, the same in every org. 1–8 are the set OrcaTek heard on
- *                14 Dec 2026 (2, 3, 6, 7 removed 16 Dec); 9+ are further Gemini voices. All Gemini.
+ *                14 Dec 2026; 9+ are further Gemini voices. 2, 3, 6, 7 are the premium (ElevenLabs)
+ *                voices, offered only to an org with the `premiumVoices` switch on.
  *   music        built-in 1–4 (our own synthesised beds) + the org's own uploads (e.g. 50, 51).
  *   backgrounds  built-in 1–3 (drawn frames) + the org's own uploaded images.
  *
@@ -27,11 +28,24 @@ export const MAX_NUMBER = 9999;
  * customer may have the number in their code. Append new voices at the end.
  * Samples: 1–8 are the clips played to OrcaTek on 14 Dec; 9+ come from scripts/studio-voice-samples.mjs.
  *
- * Removed 16 Dec 2026 (founder): 2, 3, 6 and 7, the ElevenLabs voices (about ₹55 a video to us).
- * Their numbers stay retired and are never given to another voice; a request for one is a field error.
- * The 'elevenlabs' engine stays in tts.js for a future premium voice.
+ * Premium voices (PREMIUM_VOICES): 2, 3, 6 and 7, the ElevenLabs voices (about ₹55 a video to us).
+ * Removed for everyone 16 Dec 2026, back 19 Dec 2026 (founder) ONLY for an org with the per-org
+ * switch `premiumVoices` (utils/features.js). Without it they are not listed and a request for one
+ * is the "no longer offered" field error, exactly as after the removal. Their numbers are never
+ * given to another voice. Reels never use them: a premium voice in a reel falls back to voice 1.
+ *
+ * VOICES is the standard (Gemini) list every org gets; voicesFor(premium) adds the premium ones.
  */
-export const RETIRED_VOICE_NUMBERS = [2, 3, 6, 7];
+export const PREMIUM_VOICE_NUMBERS = [2, 3, 6, 7];
+/** The numbers not offered to an org without `premiumVoices` (the name from the 16 Dec removal). */
+export const RETIRED_VOICE_NUMBERS = PREMIUM_VOICE_NUMBERS;
+const voiceRow = ([number, name, engine, voiceId, gender, tone]) => ({ number, name, engine, voiceId, gender, tone, sample: `/studio/voices/v${number}.mp3` });
+export const PREMIUM_VOICES = [
+  [2, 'Harini', 'elevenlabs', 'izSi63MW0URDnszWlZMX', 'female', 'Strong narrator'],
+  [3, 'Vanishree', 'elevenlabs', 'OUBMjq0LvBjb07bhwD3H', 'female', 'Friendly, modern'],
+  [6, 'Rajan', 'elevenlabs', 'YGQ072NxhyK8tmfTr86d', 'male', 'Strong, clear'],
+  [7, 'Chakravarti', 'elevenlabs', 'QQi0BaxoWChvvX4kUPre', 'male', 'Warm narrator'],
+].map((r) => ({ ...voiceRow(r), premium: true }));
 export const VOICES = [
   [1, 'Kore', 'gemini', 'Kore', 'female', 'Clear, confident'],
   [4, 'Leda', 'gemini', 'Leda', 'female', 'Young, bright'],
@@ -53,10 +67,15 @@ export const VOICES = [
   [22, 'Schedar', 'gemini', 'Schedar', 'male', 'Even'],
   [23, 'Sulafat', 'gemini', 'Sulafat', 'female', 'Warm'],
   [24, 'Achird', 'gemini', 'Achird', 'male', 'Friendly'],
-].map(([number, name, engine, voiceId, gender, tone]) => ({ number, name, engine, voiceId, gender, tone, sample: `/studio/voices/v${number}.mp3` }));
+].map(voiceRow);
+/** Every voice, standard and premium, by number. */
+export const ALL_VOICES = [...VOICES, ...PREMIUM_VOICES].sort((a, b) => a.number - b.number);
+/** The voices an org may use: the standard ones, plus the premium ones when its switch is on. */
+export const voicesFor = (premium = false) => (premium ? ALL_VOICES : VOICES);
 
-const VOICE_BY_NAME = new Map(VOICES.map((v) => [v.name.toLowerCase(), v]));
-const VOICE_BY_NUMBER = new Map(VOICES.map((v) => [v.number, v]));
+const index = (list) => ({ byName: new Map(list.map((v) => [v.name.toLowerCase(), v])), byNumber: new Map(list.map((v) => [v.number, v])) });
+const STANDARD_INDEX = index(VOICES);
+const ALL_INDEX = index(ALL_VOICES);
 
 /** Used when an org has not picked its own defaults (voice numbers; Gemini, the cheaper engine). */
 export const BUILTIN_VOICE_DEFAULTS = { male: 5, female: 1, default: 'female' };
@@ -93,19 +112,40 @@ export const BUILTIN_BACKGROUNDS = [
 export const BUILTIN_BACKGROUND_DEFAULT = 2;
 export const BUILTIN_BACKGROUND_BREAKING_DEFAULT = 1;
 
-/** A voice by number (3 or "3") or name ("Leda"); null when there is none. */
-export const findVoice = (v) => {
-  if (typeof v === 'number') return VOICE_BY_NUMBER.get(v) || null;
+/**
+ * A voice by number (3 or "3") or name ("Leda"); null when there is none. Premium voices are found
+ * only with `premium: true` (the org's `premiumVoices` switch).
+ */
+export const findVoice = (v, { premium = false } = {}) => {
+  const { byName, byNumber } = premium ? ALL_INDEX : STANDARD_INDEX;
+  if (typeof v === 'number') return byNumber.get(v) || null;
   const s = String(v ?? '').trim();
-  if (/^\d{1,4}$/.test(s)) return VOICE_BY_NUMBER.get(Number(s)) || null;
-  return VOICE_BY_NAME.get(s.toLowerCase()) || null;
+  if (/^\d{1,4}$/.test(s)) return byNumber.get(Number(s)) || null;
+  return byName.get(s.toLowerCase()) || null;
 };
 
-/** The org's voice defaults as voice numbers ({ male, female, default }), filled from the built-ins. */
-export function voiceDefaults(studio) {
+/** Is `n` (3 or "3") a premium voice number? */
+export const isPremiumVoiceNumber = (n) => PREMIUM_VOICE_NUMBERS.includes(Number(n));
+
+/**
+ * The voice a listing reel actually speaks with: reels always use a standard voice, so a premium
+ * voice (an org default or a number the platform sent) falls back to voice 1 (Kore).
+ */
+export const REEL_FALLBACK_VOICE = 1;
+export function reelVoice(v) {
+  return v && !v.premium && v.engine !== 'elevenlabs' ? v : findVoice(REEL_FALLBACK_VOICE);
+}
+
+/**
+ * The org's voice defaults as voice numbers ({ male, female, default }), filled from the built-ins.
+ * A premium default counts only while the org's `premiumVoices` switch is on (`premium`); after it
+ * is switched off the built-in default for that gender is used again.
+ */
+export function voiceDefaults(studio, { premium = false } = {}) {
   const v = studio?.voices || {};
-  const male = findVoice(v.male)?.gender === 'male' ? findVoice(v.male).number : BUILTIN_VOICE_DEFAULTS.male;
-  const female = findVoice(v.female)?.gender === 'female' ? findVoice(v.female).number : BUILTIN_VOICE_DEFAULTS.female;
+  const find = (x) => findVoice(x, { premium });
+  const male = find(v.male)?.gender === 'male' ? find(v.male).number : BUILTIN_VOICE_DEFAULTS.male;
+  const female = find(v.female)?.gender === 'female' ? find(v.female).number : BUILTIN_VOICE_DEFAULTS.female;
   const def = v.default === 'male' || v.default === 'female' ? v.default : BUILTIN_VOICE_DEFAULTS.default;
   return { male, female, default: def };
 }
@@ -156,25 +196,27 @@ function asNumber(v) {
  *   music       a number | "default" | "none" | absent (org default)
  *   background  a number | "default" | absent (org default)
  * Only the fields named in `fields` are resolved (a reel has no background, for one).
+ * `premium`: the org's `premiumVoices` switch; without it 2, 3, 6, 7 are "no longer offered".
  * @returns {{ ok: true, voice?, music?, background? } | { ok: false, errors: {field, message}[] }}
  *   voice = { number, name, gender, engine, voiceId }, music = null | catalogue item, background = catalogue item.
  */
-export function resolveSelection(body, { studio, assets, fields = ['voice', 'music', 'background'], breaking = false } = {}) {
+export function resolveSelection(body, { studio, assets, fields = ['voice', 'music', 'background'], breaking = false, premium = false } = {}) {
   const errors = [];
   const out = {};
   const b = body || {};
   if (fields.includes('voice')) {
-    const d = voiceDefaults(studio);
+    const d = voiceDefaults(studio, { premium });
+    const find = (x) => findVoice(x, { premium });
     const raw = b.voice;
     let v = null;
-    if (raw == null || raw === '' || raw === 'default') v = findVoice(d[d.default]);
-    else if (raw === 'male' || raw === 'female') v = findVoice(d[raw]);
+    if (raw == null || raw === '' || raw === 'default') v = find(d[d.default]);
+    else if (raw === 'male' || raw === 'female') v = find(d[raw]);
     else if (Number.isFinite(asNumber(raw))) {
-      v = findVoice(asNumber(raw));
+      v = find(asNumber(raw));
       if (!v) errors.push({ field: 'voice', message: `Voice ${raw} ${RETIRED_VOICE_NUMBERS.includes(asNumber(raw)) ? 'is no longer offered' : 'does not exist'}. Use "male", "female" or a voice number (GET /api/v1/catalogue lists them).` });
-    } else if (typeof raw === 'string' && findVoice(raw)) v = findVoice(raw);
+    } else if (typeof raw === 'string' && find(raw)) v = find(raw);
     else errors.push({ field: 'voice', message: 'voice must be "male", "female" or a voice number (GET /api/v1/catalogue lists them).' });
-    if (v) out.voice = { number: v.number, name: v.name, gender: v.gender, engine: v.engine, voiceId: v.voiceId };
+    if (v) out.voice = { number: v.number, name: v.name, gender: v.gender, engine: v.engine, voiceId: v.voiceId, ...(v.premium ? { premium: true } : {}) };
   }
   if (fields.includes('music')) {
     const raw = b.music;
@@ -230,17 +272,22 @@ export function nextNumber({ counter, assets, kind, wanted = null }) {
   return { number: n, counter: n + 1 };
 }
 
-/** The catalogue as the API and the Studio show it. Never includes storage paths. */
-export function catalogueView({ studio, assets }) {
-  const d = voiceDefaults(studio);
+/**
+ * The catalogue as the API and the Studio show it. Never includes storage paths or prices.
+ * `premium` (the org's `premiumVoices` switch) adds voices 2, 3, 6, 7 with `premium: true`; without
+ * it the view is exactly what it was before premium voices came back.
+ */
+export function catalogueView({ studio, assets, premium = false }) {
+  const d = voiceDefaults(studio, { premium });
   const dm = defaultMusicNumber(studio, assets);
   const dmb = defaultMusicNumber(studio, assets, { breaking: true });
   const db = defaultBackgroundNumber(studio, assets);
   const dbb = defaultBackgroundNumber(studio, assets, { breaking: true });
   return {
-    voices: VOICES.map((v) => ({
+    voices: voicesFor(premium).map((v) => ({
       number: v.number, name: v.name, gender: v.gender, tone: v.tone, engine: v.engine, sample_url: v.sample,
       default_for: d.male === v.number ? 'male' : d.female === v.number ? 'female' : null,
+      ...(v.premium ? { premium: true } : {}),
     })),
     voice_defaults: { male: d.male, female: d.female, default: d.default },
     music: musicList(assets).map((m) => ({

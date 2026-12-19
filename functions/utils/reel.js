@@ -231,7 +231,7 @@ export async function synthVoice(text, locale, voice = null) {
     ? 'Read this in natural Tamil, warmly, like a friendly property host, at an easy pace: '
     : 'Read this warmly, like a friendly property host, at an easy pace: ';
   let v = voice || KORE;
-  if (v.engine === 'elevenlabs' && !process.env.ELEVENLABS_API_KEY) v = KORE;
+  if (v.engine === 'elevenlabs') v = KORE; // reels never use a premium voice (docs/CUSTOMER_API.md §6)
   try {
     const out = await synthesize({ voice: v, text, direction });
     return { pcm: out.pcm, sampleRate: out.sampleRate, voice: { number: v.number ?? null, name: v.name || v.voiceId } };

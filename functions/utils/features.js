@@ -22,6 +22,9 @@ export const FEATURES = [
   ['studio', 'Studio page', true],
   ['media', 'Media library', true],
   ['voices', 'Voices', false],
+  // Premium (ElevenLabs) voices 2, 3, 6, 7 in the catalogue, defaults and news shots (founder 19 Dec
+  // 2026, MaadiVeedu first). Off for new and older orgs alike; reels always use a standard voice.
+  ['premiumVoices', 'Premium voices', false],
   ['backgrounds', 'Music and backgrounds', false],
   ['apiKeys', 'Access keys for your systems', false],
   ['publish', 'Publishing to X, Instagram and YouTube', false, (org) => org?.publish?.enabled === true],

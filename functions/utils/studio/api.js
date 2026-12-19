@@ -25,7 +25,7 @@ async function orgData(db, orgId) {
 async function catalogue(req, res, ctx, h, org) {
   const raw = await orgData(ctx.db, org.id);
   const assets = await listAssets(ctx.db, org.id);
-  return h.sendJson(res, 200, catalogueView({ studio: raw.studio || {}, assets }));
+  return h.sendJson(res, 200, catalogueView({ studio: raw.studio || {}, assets, premium: featureOn(raw, 'premiumVoices') }));
 }
 
 async function shotsCreate(req, res, ctx, h, org) {
@@ -35,7 +35,7 @@ async function shotsCreate(req, res, ctx, h, org) {
   if (body === Symbol.for('invalid-json')) return h.fail(res, 400, 'INVALID_JSON', 'Body is not valid JSON.');
   const nowMs = ctx.now();
   const assets = await listAssets(ctx.db, org.id);
-  const v = validateShotRequest(body, { studio: raw.studio || {}, assets, nowMs });
+  const v = validateShotRequest(body, { studio: raw.studio || {}, assets, nowMs, premium: featureOn(raw, 'premiumVoices') });
   if (!v.ok) return h.fail(res, 400, 'VALIDATION_FAILED', v.errors.map((e) => `${e.field}: ${e.message}`).join(' '), v.errors);
   const shot = v.shot;
 
