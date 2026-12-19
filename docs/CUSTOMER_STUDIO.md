@@ -32,6 +32,7 @@ only shows enabled tabs.
 | studio | Studio page | on | on | every Studio action |
 | media | Media library | on | on | media.list |
 | voices | Voices | off | off | voice defaults |
+| premiumVoices | Premium voices | off | off | voices 2, 3, 6, 7 in the catalogue, voice defaults and news shots |
 | backgrounds | Music and backgrounds | off | off | uploads, deletes, music/background defaults |
 | apiKeys | Access keys for your systems | off | off | key create/list/revoke |
 | publish | Publishing to X, Instagram and YouTube | off | `publish.enabled` | publishing API, shots with `publish`, accounts |
@@ -71,9 +72,21 @@ rotate the secret that the org's own platform depends on.
 
 Every voice, music track and background has a short number that never changes and is never reused.
 
-- Voices 1–24 are global (catalogue.js): 1 Kore, 4 Leda, 5 Charon,
-  8 Iapetus, 9–24 more Gemini voices (odd female, even male). New voices take the next number. 2, 3, 6, 7 (ElevenLabs, ~₹55 a video) were removed
-  16 Dec 2026 (founder); their numbers stay retired.
+- Voices 1–24 are global (catalogue.js): 1 Kore, 4 Leda, 5 Charon, 8 Iapetus, 9–24 more Gemini
+  voices (odd female, even male). New voices take the next number.
+- **Premium voices** 2 Harini, 3 Vanishree (female), 6 Rajan, 7 Chakravarti (male) are ElevenLabs
+  (`PREMIUM_VOICES`, about ₹55 a news video at cost-plus against ₹2–4 for a standard voice). Removed
+  for everyone 16 Dec 2026; back 19 Dec 2026 (founder) **only for an org with the `premiumVoices`
+  switch** (off for new and older orgs, so OrcaTek/ETN and every other org see what they saw).
+  - Switch on: the catalogue (Studio and `GET /api/v1/catalogue`) lists them with `premium: true`,
+    managers can make one the default, and a news shot with one is spoken by ElevenLabs
+    (`ELEVENLABS_API_KEY`, bound to `processShotJob`).
+  - Switch off: not listed; a request or default for one is the field error "Voice 2 is no longer
+    offered"; a premium default saved while it was on is ignored (the built-in default is used).
+  - Reels never use them: a premium voice (sent or the org default) falls back to voice 1, Kore.
+  - The Studio marks them with a "Premium" pill and one line ("Premium voices are used in tutorial and
+    full videos; reels use a standard voice."). It never shows a price for any voice.
+  - Their numbers are never given to another voice.
 - Music 1–4 and backgrounds 1–3 are built in. An org's uploads get numbers from 11 up, from the
   counter `organisations/{orgId}.studio.counters.{music|background}`, which only ever grows, so a
   deleted number is never handed out again. The seed script can file a track under a fixed number
@@ -132,7 +145,8 @@ via the existing flow, and a cost table by service and by month (India time), co
 
 - **Listing reels** (`reelJobs`, signed request from the platform): the reel uses the org's default
   voice (`studio.voices`; MaadiVeedu: female voice 1 Kore, the voice every reel used before), or a
-  `voice` the platform sends (`"male"`, `"female"`, a number). Each ready reel lands in the media library with its style and language (the Media filters
+  `voice` the platform sends (`"male"`, `"female"`, a number). A premium voice (MaadiVeedu has
+  `premiumVoices` on) falls back to voice 1 in reels. Each ready reel lands in the media library with its style and language (the Media filters
   Photo / Animated / English / Tamil). The `reels` switch gates new reels.
 - Note: the "same listing within 24 h" reuse (`reelLatest/{org__listing__style}`) does not look at the
   voice, so after the default voice changes, a listing reel made in the last 24 h is reused as is;
@@ -140,6 +154,10 @@ via the existing flow, and a cost table by service and by month (India time), co
 - **Sourcing** (Sellers, Buyers, Buyer checks lanes; runs from `sourcingRuns`) and **Call Point** are
   shown in the Studio; the jobs themselves are still switched by their existing settings.
 - **Signing secret** status and rotation are on Accounts & API (see 7).
+- **Premium voices** (`premiumVoices`, founder 19 Dec 2026): MaadiVeedu can pick voices 2, 3, 6, 7 on
+  Voices & backgrounds for its tutorial and full videos; its listing reels keep a standard voice
+  (voice 1 when a premium one is the default). Note: today the only Bosun video that speaks a premium
+  voice is a news shot (`shots` switch, off for MaadiVeedu); reels fall back.
 - Publishing is off for MaadiVeedu ("ask Bosun to switch on").
 
 ## 10. Setting up an org (operator)
@@ -150,7 +168,7 @@ Seed files live in `scripts/studio-seeds/` (per-org data only). Always dry-run f
 # Orcatek / ETN: switches, voices (female 4 Leda, male 5 Charon), brand + logo, tracks 50 and 51
 node scripts/studio-seed-org.mjs scripts/studio-seeds/orcatek-etn.json --project bosun-76bba --dry-run
 node scripts/studio-seed-org.mjs scripts/studio-seeds/orcatek-etn.json --project bosun-76bba
-# MaadiVeedu: switches (reels, sourcing, media, billing, team, studio, voices), female voice 1
+# MaadiVeedu: switches (reels, sourcing, media, billing, team, studio, voices, premiumVoices), female voice 1
 node scripts/studio-seed-org.mjs scripts/studio-seeds/maadiveedu.json --project bosun-76bba --dry-run
 node scripts/studio-seed-org.mjs scripts/studio-seeds/maadiveedu.json --project bosun-76bba
 # File older reels in the media library

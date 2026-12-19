@@ -681,8 +681,10 @@ customer is named in code: per-org data lives in `organisations/{orgId}` (`featu
   rotated signing secret is returned once. Members READ `mediaItems`, `studioAssets`, `shotJobs`,
   `studioActivity` of their org in the rules; all writes are Admin SDK.
 - **Numbers** for voices, music and backgrounds are stable and never reused (`catalogue.js`; per-org
-  counters only grow). Voices 2, 3, 6, 7 (ElevenLabs) were removed 16 Dec 2026 and stay
-  retired (`RETIRED_VOICE_NUMBERS`); every offered voice is Gemini.
+  counters only grow). Voices 2, 3, 6, 7 are the premium ElevenLabs voices (`PREMIUM_VOICES`):
+  offered only to an org with the `premiumVoices` switch (off by default; founder 19 Dec 2026), else
+  the "no longer offered" field error as after their 16 Dec removal. Reels fall back to voice 1. The
+  Studio shows a "Premium" pill and never a voice price. `ELEVENLABS_API_KEY` is bound only to `processShotJob`.
 - **News videos** (`POST /api/v1/shots`, same `X-API-Key` as publishing; Hosting rewrite `/api/v1/**`
   → `publishApi`): `shotJobs/{id}` → `processShotJob` (Firestore trigger, 2 vCPU / 4 GiB) →
   `shotRender.js` (canvas frames + ffmpeg, a port of the ETN prototype) → Storage `shots/{orgId}/` →

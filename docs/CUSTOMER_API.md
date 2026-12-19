@@ -24,15 +24,23 @@ YouTube accounts when it is ready.
 Everything you can pick has a short number that never changes and is never reused. The Studio shows
 them in large type; `GET /catalogue` lists them for your organisation.
 
-**Voices** (the same for every organisation):
+**Voices** (numbers are the same for every organisation):
 
 | No. | Name | Gender | Tone | Notes |
 |---|---|---|---|---|
 | 1 | Kore | female | Clear, confident | |
+| 2 | Harini | female | Strong narrator | premium, only when switched on for your organisation |
+| 3 | Vanishree | female | Friendly, modern | premium, only when switched on |
 | 4 | Leda | female | Young, bright | |
 | 5 | Charon | male | Steady, informative | |
+| 6 | Rajan | male | Strong, clear | premium, only when switched on |
+| 7 | Chakravarti | male | Warm narrator | premium, only when switched on |
 | 8 | Iapetus | male | Clear, even | |
 | 9–24 | Zephyr, Puck, Aoede, Fenrir, Autonoe, Orus, Despina, Enceladus, Erinome, Algieba, Achernar, Rasalgethi, Gacrux, Schedar, Sulafat, Achird | odd numbers female, even male | see `/catalogue` | |
+
+Premium voices (2, 3, 6, 7) are offered only to organisations that have them switched on (ask Bosun);
+`/catalogue` then lists them with `"premium": true`. Without the switch they are not listed and a
+request for one is a `voice` field error ("Voice 2 is no longer offered").
 
 Each voice has a sample at `sample_url`. Your organisation has a default female voice, a default male
 voice and one of the two as the overall default (Studio → Voices & backgrounds).
@@ -201,16 +209,19 @@ Each ready video is charged once from your wallet at your organisation's agreed 
 A new video is refused with `LOW_BALANCE` when the wallet is below your stop line (shown in the
 Studio's Billing tab). A video with a picture made by AI (`generated_image: true`) is charged at your
 agreed price for such videos when one is set (OrcaTek: ₹39 instead of ₹36); send `generate_image: false`
-to keep the plain price. Numbers 2, 3, 6 and 7 are no longer offered (a request for one is a
-`voice` field error). Publishing the finished video is not charged separately. A failed video
-costs nothing.
+to keep the plain price. With cost-based pricing (no agreed price per video) a video read by a
+premium voice (2, 3, 6, 7) costs about **₹55**, against about ₹2 to ₹4 with a standard voice; an
+agreed per-video price applies whatever the voice. Publishing the finished video is not charged
+separately. A failed video costs nothing. (The Studio page itself shows no voice prices.)
 
 ## 6. Listing reels (MaadiVeedu-style platforms)
 
 Platforms that ask Bosun for listing reels over the signed request (`reelJobs`, action `create`) may
 send `voice` the same way: `"male"`, `"female"` or a voice number; left out, the organisation's default
-voice is used (MaadiVeedu: voice 1, Kore, as before). An unknown voice is `400 { "error": "BAD_VOICE", "details": [...] }`. Reels
-have no music or background choice.
+voice is used (MaadiVeedu: voice 1, Kore, as before). Reels always use a standard voice: a premium
+voice (2, 3, 6, 7, sent or the organisation's default) falls back to voice 1. An unknown voice, or a
+premium voice for an organisation without them, is `400 { "error": "BAD_VOICE", "details": [...] }`.
+Reels have no music or background choice.
 
 ---
 
@@ -236,6 +247,14 @@ have no music or background choice.
   Stored at `shots/{orgId}/{shotId}/generated.{jpg|png}`, recorded on the job as `generatedImage
   { url, storagePath, model }` and on the media item as `tags.generatedImage`. The model's own error
   is kept in the job's internal warnings (`picture model: …`), never shown to the customer.
-- Voices 2, 3, 6, 7 (ElevenLabs) were removed 16 Dec 2026; the engine and the `ELEVENLABS_API_KEY` secret stay for a future premium voice.
+- Premium voices 2, 3, 6, 7 (ElevenLabs, `utils/studio/tts.js`): removed for everyone 16 Dec 2026, back
+  19 Dec 2026 behind the per-org switch `premiumVoices` (`utils/features.js`, off by default; Admin
+  page "Org features"). `catalogue.js` `voicesFor(premium)` / `resolveSelection(..., { premium })`;
+  the switch is read in `api.js` (catalogue, shots), `library.js` (Studio catalogue, defaults) and
+  `handlers/reelJobs.js` (`reelVoice`: premium → voice 1). `ELEVENLABS_API_KEY` is bound to
+  `processShotJob` (Secret Manager version 1, enabled, set 16 Dec 2026). Cost: $0.30 per 1,000
+  characters (`SHOT_ELEVENLABS_USD_PER_1K_CHARS`), so about ₹55 a video at cost-plus. An org on a fixed
+  `pricing.news_shot` pays that fixed price with a premium voice too: check the price before switching
+  `premiumVoices` on for such an org.
 - Brand (follow card, labels, logo) is per org in `organisations/{orgId}.studio.brand`, set with
   `scripts/studio-seed-org.mjs`.
