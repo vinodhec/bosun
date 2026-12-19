@@ -6,6 +6,7 @@ import Dashboard from './pages/Dashboard.jsx';
 import Admin from './pages/Admin.jsx';
 import SharedItem from './pages/SharedItem.jsx';
 import Studio from './pages/Studio.jsx';
+import VoicePick from './pages/VoicePick.jsx';
 import { ActiveOrgProvider } from './hooks/useActiveOrg.jsx';
 
 function RequireAuth({ children }) {
@@ -32,6 +33,8 @@ export default function App() {
       <Route path="/dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
       <Route path="/admin" element={<RequireAuth><Admin /></RequireAuth>} />
       <Route path="/studio" element={<RequireAuth><Studio /></RequireAuth>} />
+      {/* Guest page (no login): a client picks the voice for their tutorial videos from a link. */}
+      <Route path="/voices/:token" element={<VoicePick />} />
       <Route path="/shared/:type/:id" element={<RequireAuth><SharedItem /></RequireAuth>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
