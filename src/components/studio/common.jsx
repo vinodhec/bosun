@@ -128,6 +128,7 @@ export function StatusPill({ tone = 'muted', children }) {
     warn: 'bg-warn-soft text-warn',
     bad: 'bg-bad-soft text-bad',
     brand: 'bg-brand-50 text-brand-700',
+    premium: 'bg-warn-soft text-warn ring-1 ring-inset ring-warn/30',
     muted: 'bg-canvas text-ink-muted',
   }[tone] || 'bg-canvas text-ink-muted';
   return <span className={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${cls}`}>{children}</span>;

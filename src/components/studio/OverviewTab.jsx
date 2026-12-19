@@ -4,7 +4,7 @@ import { useStudio, inr, dateShort, ago, Loading, ErrorLine, Section } from './c
 
 // Short names for the "Features on" card.
 const SHORT = {
-  media: 'Media', voices: 'Voices', backgrounds: 'Backgrounds', apiKeys: 'Access keys', publish: 'Publishing',
+  media: 'Media', voices: 'Voices', premiumVoices: 'Premium voices', backgrounds: 'Backgrounds', apiKeys: 'Access keys', publish: 'Publishing',
   shots: 'News shots', reels: 'Reels', sourcing: 'Sourcing', callPoint: 'Call Point', billing: 'Billing', team: 'Team',
 };
 const shortInvoice = (n) => String(n || '').split('/').pop();

@@ -12,7 +12,7 @@ const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : '');
 // ── Voices ────────────────────────────────────────────────────────────────────────────────────
 function VoiceRow({ v, usage, totalVoiced, unit, canManage, busy, onMakeDefault }) {
   const isDef = !!v.default_for;
-  let line = `${v.tone}${v.engine === 'elevenlabs' ? ' · premium' : ''}`;
+  let line = v.tone;
   if (usage) line = totalVoiced && usage === totalVoiced ? `Used in all ${usage} ${unit}` : `Used in ${usage} of your ${unit}`;
   return (
     <div className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 ${isDef ? 'border-brand-200 bg-brand-50' : 'border-line bg-white'}`}>
@@ -20,6 +20,7 @@ function VoiceRow({ v, usage, totalVoiced, unit, canManage, busy, onMakeDefault 
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-ink">
           <span>{v.name} · {cap(v.tone)}</span>
+          {v.premium && <StatusPill tone="premium">Premium</StatusPill>}
           {isDef && <StatusPill tone="brand">Default {v.default_for}</StatusPill>}
         </p>
         <p className="truncate text-xs text-ink-muted">{isDef && usage ? `Default ${v.default_for}, ${line.charAt(0).toLowerCase()}${line.slice(1)}` : line}</p>
@@ -56,6 +57,7 @@ function Voices({ orgId, cat, usage, totalVoiced, unit, canManage, onSaved }) {
     return { g, all, list: showAll ? all : [...first, ...rest.slice(0, Math.max(0, 3 - first.length))] };
   });
   const hidden = groups.reduce((a, x) => a + (x.all.length - x.list.length), 0);
+  const hasPremium = cat.voices.some((v) => v.premium);
 
   return (
     <Section
@@ -93,6 +95,9 @@ function Voices({ orgId, cat, usage, totalVoiced, unit, canManage, onSaved }) {
             ))}
           </div>
         ))}
+        {hasPremium && (
+          <p className="text-xs text-ink-muted">Premium voices are used in tutorial and full videos; reels use a standard voice.</p>
+        )}
         {(hidden > 0 || showAll) && (
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAll((s) => !s)}>
             {showAll ? 'Show fewer voices' : `Show all ${cat.voices.length} voices`}
