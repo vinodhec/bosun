@@ -217,6 +217,23 @@ pick ONE for their tutorial videos (founder 19 Dec 2026; first for MaadiVeedu).
   every row, one sample at a time, the current pick shown on load and highlighted after choosing
   ("Voice N chosen. You can change it until <date>"). No price, cost or credits anywhere on the page
   or in the API it reads.
+- **The org's own samples** (founder 19 Dec 2026): by default every voice plays the generic news line
+  (`/studio/voices/v{n}.mp3`). An org whose `studio.voiceSampleSet` names a set hears each voice read a
+  line from its own video instead, on this page and in the Studio Voices tab:
+  `/studio/voices/sets/<set>/v{n}.mp3` for every voice `VOICE_SAMPLE_SETS[<set>]` lists
+  (`utils/studio/catalogue.js`, `sampleUrlFor`); a voice not listed, an unknown set or no set → the
+  generic sample. A test checks every listed file exists under `public/`.
+  - `maadiveedu-post-property` (MaadiVeedu): all 24 voices read the opening of the Tamil "Post
+    Property" tutorial, made like the tutorial's own voice-over (Gemini voices: same model, style line,
+    trimming and loudness, so voice 23 Sulafat sounds as the video does; 2, 3, 6, 7: ElevenLabs as
+    `tts.js` calls it). 44.1 kHz mono 96 kb/s, about −16 LUFS, 11–15 s.
+  - Make clips: `node scripts/studio-voice-sample-set.mjs <set> [--only 1,4] [--premium --project bosun-76bba]`
+    (the text and style live in the script's `SETS`; add the numbers to `VOICE_SAMPLE_SETS`, deploy
+    functions + hosting). Point an org at a set, or back:
+    ```bash
+    node scripts/voice-sample-set.mjs <orgId> <set> --project bosun-76bba     # adminAudit 'studio.voiceSampleSet'
+    node scripts/voice-sample-set.mjs <orgId> --clear --project bosun-76bba
+    ```
 - **Studio**: the Voices tab shows "Picked for tutorials: voice N (Name)" to every member once a pick
   exists (`tutorial_voice` in the `catalogue` action). Nothing renders a video from it yet: tutorial
   videos are made by Bosun with that voice.

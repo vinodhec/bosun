@@ -689,6 +689,9 @@ customer is named in code: per-org data lives in `organisations/{orgId}` (`featu
   `scripts/voice-pick-link.mjs`; only a hash of the token is stored, expires in 14 days) where the
   client picks one voice for tutorial videos → `studio.tutorialVoice` (never `studio.voices`). Public
   function `voicePick` behind the Hosting rewrite `/api/voice-pick/**`. CUSTOMER_STUDIO.md §11.
+  Per-org samples: `studio.voiceSampleSet` (set with `scripts/voice-sample-set.mjs`) makes the page and
+  the Studio catalogue play `public/studio/voices/sets/<set>/v{n}.mp3` for the voices `VOICE_SAMPLE_SETS`
+  lists (catalogue.js); the rest keep the generic sample. Clips: `scripts/studio-voice-sample-set.mjs`.
 - **News videos** (`POST /api/v1/shots`, same `X-API-Key` as publishing; Hosting rewrite `/api/v1/**`
   → `publishApi`): `shotJobs/{id}` → `processShotJob` (Firestore trigger, 2 vCPU / 4 GiB) →
   `shotRender.js` (canvas frames + ffmpeg, a port of the ETN prototype) → Storage `shots/{orgId}/` →
