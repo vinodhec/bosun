@@ -1,6 +1,6 @@
 {
   "orgId": "q0u3BNn2Hy7CowRYEilC",
-  "note": "MaadiVeedu. Voice 1 (Kore) is what every reel used so far; keep it as the default female so nothing changes.",
-  "features": ["reels", "sourcing", "media", "billing", "team", "studio", "voices"],
+  "note": "MaadiVeedu. Voice 1 (Kore) is what every reel used so far; keep it as the default female so nothing changes. premiumVoices (19 Dec 2026): voices 2, 3, 6, 7 offered in the Studio; the org picks its own default, reels stay on a standard voice.",
+  "features": ["reels", "sourcing", "media", "billing", "team", "studio", "voices", "premiumVoices"],
   "voices": { "female": 1, "default": "female" }
 }

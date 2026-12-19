@@ -46,7 +46,8 @@ const plan = [];
 for (const k of seed.features || []) if (!FEATURES.some((f) => f.key === k)) { console.error(`unknown feature ${k}`); process.exit(2); }
 for (const g of ['female', 'male']) {
   const n = seed.voices?.[g];
-  if (n != null && findVoice(n)?.gender !== g) { console.error(`voice ${n} is not ${g}`); process.exit(2); }
+  // A premium voice (2, 3, 6, 7) is a valid default only for an org whose seed switches premiumVoices on.
+  if (n != null && findVoice(n, { premium: (seed.features || []).includes('premiumVoices') })?.gender !== g) { console.error(`voice ${n} is not ${g}`); process.exit(2); }
 }
 for (const m of seed.music || []) statSync(m.file); // fail early on a missing file
 if (seed.logoFile) statSync(seed.logoFile);
