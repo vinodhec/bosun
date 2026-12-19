@@ -83,7 +83,7 @@ Every voice, music track and background has a short number that never changes an
     (`ELEVENLABS_API_KEY`, bound to `processShotJob`).
   - Switch off: not listed; a request or default for one is the field error "Voice 2 is no longer
     offered"; a premium default saved while it was on is ignored (the built-in default is used).
-  - Reels never use them: a premium voice (sent or the org default) falls back to voice 1, Kore.
+  - Reels never use them: a premium voice (sent or the org default) falls back to the built-in voice of its gender (female 1 Kore, male 5 Charon).
   - The Studio marks them with a "Premium" pill and one line ("Premium voices are used in tutorial and
     full videos; reels use a standard voice."). It never shows a price for any voice.
   - Their numbers are never given to another voice.
@@ -146,7 +146,7 @@ via the existing flow, and a cost table by service and by month (India time), co
 - **Listing reels** (`reelJobs`, signed request from the platform): the reel uses the org's default
   voice (`studio.voices`; MaadiVeedu: female voice 1 Kore, the voice every reel used before), or a
   `voice` the platform sends (`"male"`, `"female"`, a number). A premium voice (MaadiVeedu has
-  `premiumVoices` on) falls back to voice 1 in reels. Each ready reel lands in the media library with its style and language (the Media filters
+  `premiumVoices` on) falls back to the built-in voice of its gender (1 or 5) in reels. Each ready reel lands in the media library with its style and language (the Media filters
   Photo / Animated / English / Tamil). The `reels` switch gates new reels.
 - Note: the "same listing within 24 h" reuse (`reelLatest/{org__listing__style}`) does not look at the
   voice, so after the default voice changes, a listing reel made in the last 24 h is reused as is;

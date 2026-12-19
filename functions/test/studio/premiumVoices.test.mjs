@@ -80,16 +80,19 @@ test('switch on: 2, 3, 6, 7 are listed with premium: true and accepted, also as 
     C.resolveSelection({ voice: 4 }, { studio: ETN, assets: [] }).voice);
 });
 
-test('reels: a premium voice falls back to voice 1; a standard voice is kept', () => {
+test('reels: a premium voice falls back to the built-in voice of its gender (1 or 5); a standard voice is kept', () => {
   for (const n of PREMIUM) {
     const sel = C.resolveSelection({ voice: n }, { studio: {}, assets: [], fields: ['voice'], premium: true });
-    assert.equal(C.reelVoice(sel.voice).number, 1);
+    assert.equal(C.reelVoice(sel.voice).number, sel.voice.gender === 'male' ? 5 : 1);
     assert.equal(C.reelVoice(sel.voice).engine, 'gemini');
   }
   const def = C.resolveSelection({}, { studio: { voices: { female: 2, default: 'female' } }, assets: [], fields: ['voice'], premium: true });
   assert.equal(C.reelVoice(def.voice).name, 'Kore');
   assert.equal(C.reelVoice(C.findVoice(5)).name, 'Charon');
   assert.equal(C.reelVoice(null).number, 1);
+  // a premium male voice keeps the gender: built-in male voice 5
+  assert.equal(C.reelVoice(C.findVoice(6, { premium: true })).number, 5);
+  assert.equal(C.reelVoice(C.findVoice(7, { premium: true })).name, 'Charon');
 });
 
 // ── Studio actions (the "Voices & backgrounds" tab) ──────────────────────────────────────────

@@ -32,7 +32,7 @@ export const MAX_NUMBER = 9999;
  * Removed for everyone 16 Dec 2026, back 19 Dec 2026 (founder) ONLY for an org with the per-org
  * switch `premiumVoices` (utils/features.js). Without it they are not listed and a request for one
  * is the "no longer offered" field error, exactly as after the removal. Their numbers are never
- * given to another voice. Reels never use them: a premium voice in a reel falls back to voice 1.
+ * given to another voice. Reels never use them: a premium voice in a reel falls back to the built-in voice of its gender (1 or 5).
  *
  * VOICES is the standard (Gemini) list every org gets; voicesFor(premium) adds the premium ones.
  */
@@ -129,11 +129,13 @@ export const isPremiumVoiceNumber = (n) => PREMIUM_VOICE_NUMBERS.includes(Number
 
 /**
  * The voice a listing reel actually speaks with: reels always use a standard voice, so a premium
- * voice (an org default or a number the platform sent) falls back to voice 1 (Kore).
+ * voice (an org default or a number the platform sent) falls back to the built-in voice of its gender (female 1 Kore, male 5 Charon).
  */
 export const REEL_FALLBACK_VOICE = 1;
 export function reelVoice(v) {
-  return v && !v.premium && v.engine !== 'elevenlabs' ? v : findVoice(REEL_FALLBACK_VOICE);
+  if (v && !v.premium && v.engine !== 'elevenlabs') return v;
+  // Keep the gender: a premium male voice falls back to the built-in male voice (5, Charon).
+  return findVoice(v?.gender === 'male' ? BUILTIN_VOICE_DEFAULTS.male : REEL_FALLBACK_VOICE);
 }
 
 /**

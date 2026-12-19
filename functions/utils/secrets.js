@@ -18,7 +18,7 @@ export const APIFY_TOKEN = defineSecret('APIFY_TOKEN');
 
 // ElevenLabs API key — the Studio's premium voices (2, 3, 6, 7; utils/studio/catalogue.js), used by
 // the news-shot worker (handlers/shots.js processShotJob). Listed only there: the reel worker speaks
-// through Gemini and falls back to voice 1 for a premium voice. Never committed; set it with
+// through Gemini and falls back to the same-gender built-in voice for a premium voice. Never committed; set it with
 //   printf '%s' "$(cat ~/.config/elevenlabs_key)" | firebase functions:secrets:set ELEVENLABS_API_KEY --data-file=-
 export const ELEVENLABS_API_KEY = defineSecret('ELEVENLABS_API_KEY');
 

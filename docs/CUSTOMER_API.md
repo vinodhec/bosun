@@ -219,7 +219,7 @@ separately. A failed video costs nothing. (The Studio page itself shows no voice
 Platforms that ask Bosun for listing reels over the signed request (`reelJobs`, action `create`) may
 send `voice` the same way: `"male"`, `"female"` or a voice number; left out, the organisation's default
 voice is used (MaadiVeedu: voice 1, Kore, as before). Reels always use a standard voice: a premium
-voice (2, 3, 6, 7, sent or the organisation's default) falls back to voice 1. An unknown voice, or a
+voice (2, 3, 6, 7, sent or the organisation's default) falls back to the standard voice of the same gender (female 1, male 5). An unknown voice, or a
 premium voice for an organisation without them, is `400 { "error": "BAD_VOICE", "details": [...] }`.
 Reels have no music or background choice.
 

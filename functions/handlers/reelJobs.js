@@ -198,7 +198,7 @@ export const reelJobs = onRequest(
       // Voice: "male" | "female" | a Studio voice number; absent = the org's default voice
       // (organisations/{orgId}.studio.voices; MaadiVeedu's default female is 1, Kore, the voice
       // every reel used before the Studio). Reels always speak through Gemini: a premium voice
-      // (2, 3, 6, 7; accepted only when the org has premiumVoices on) falls back to voice 1, Kore.
+      // (2, 3, 6, 7; accepted only when the org has premiumVoices on) falls back to the built-in voice of its gender (1 or 5).
       const sel = resolveSelection({ voice: body.voice }, { studio: org.studio || {}, assets: [], fields: ['voice'], premium: featureOn(org, 'premiumVoices') });
       if (!sel.ok) {
         logReject('reelJobs', { orgId, status: 400, reason: 'bad-voice', extra: { voice: String(body.voice).slice(0, 20) } });

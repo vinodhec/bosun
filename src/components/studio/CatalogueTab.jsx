@@ -52,7 +52,7 @@ function Voices({ orgId, cat, usage, totalVoiced, unit, canManage, onSaved }) {
   const groups = ['female', 'male'].map((g) => {
     const all = cat.voices.filter((v) => v.gender === g);
     // Default and used voices first; the rest on request so the list stays short.
-    const first = all.filter((v) => v.default_for || usage[v.number]);
+    const first = all.filter((v) => v.default_for || usage[v.number] || v.premium);
     const rest = all.filter((v) => !first.includes(v));
     return { g, all, list: showAll ? all : [...first, ...rest.slice(0, Math.max(0, 3 - first.length))] };
   });
