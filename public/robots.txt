@@ -1,0 +1,8 @@
+User-agent: *
+Disallow: /dashboard
+Disallow: /admin
+Disallow: /studio$
+Disallow: /shared/
+Disallow: /publish-admin
+
+Sitemap: https://practicethedeal.com/sitemap.xml

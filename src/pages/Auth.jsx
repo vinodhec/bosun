@@ -51,14 +51,14 @@ export default function Auth() {
     <div className="page-bg-auth flex min-h-screen items-center justify-center px-4 py-12">
       <div className="card-elevated w-full max-w-sm animate-fade-up p-7 sm:p-8">
         <Link to="/" className="flex items-center justify-center gap-2.5 font-bold text-ink">
-          <span className="logo-mark" aria-hidden>🔧</span>
-          Fix My Website
+          <span className="logo-mark" aria-hidden>✦</span>
+          Bosun
         </Link>
         <h1 className="mt-6 text-center text-xl font-bold text-ink">
           {mode === 'signup' ? 'Create your account' : 'Welcome back'}
         </h1>
         {mode === 'signup' && (
-          <p className="mt-1.5 text-center text-sm text-ink-soft">Get ₹75 free credit to start.</p>
+          <p className="mt-1.5 text-center text-sm text-ink-soft">We set up your agents after you sign up.</p>
         )}
 
         <button
