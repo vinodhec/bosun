@@ -16,7 +16,7 @@ import { ORGS } from '../../utils/publish/orgs.js';
 import {
   splitSentences, buildSegments, segmentCuts, timeline, wordTimes, chunks, subtitleAt, dateLabel, pictureBounds,
 } from '../../utils/studio/shotRender.js';
-import { validateShotRequest, processShot, headlineLines, shotView, SHOTS } from '../../utils/studio/shots.js';
+import { validateShotRequest, processShot, spreadPaise, headlineLines, shotView, SHOTS } from '../../utils/studio/shots.js';
 import { shotChargePaise, shotTtsCostUsd, shotRenderCostUsd, shotImageCostUsd, SHOT_GENERATED_IMAGE_USD } from '../../shared/billing.js';
 import { shotImagePrompt, generateShotImage, ShotImageError } from '../../utils/studio/shotImage.js';
 import { geminiImageModel } from '../../utils/gemini.js';
@@ -505,4 +505,26 @@ test('worker: the voice gets money written out, the screen keeps the copy as sen
   assert.equal(shown.segs[1], 'அபராதம் ரூ. 500 விதிக்கப்பட்டது.');
   assert.equal(shown.spokenSegs.length, shown.segs.length);
   assert.match(shown.ticker, /ரூ\.3,306 கோடி/);
+});
+
+test('worker: pricing.news_shot_max makes the plain price a range, fixed per shot id', async () => {
+  const run = async (pricing, gen = false) => {
+    const db = fakeDb();
+    await queuedShot(db, gen ? { images: [] } : {});
+    await db.collection(ORGS).doc('orca').set({ pricing }, { merge: true });
+    const w = workerDeps(db);
+    if (gen) withGenerator(w);
+    const r = await processShot(w.deps, 'sht_0000000000000001');
+    assert.equal(r.ok, true, r.error);
+    assert.equal(db.raw(SHOTS, 'sht_0000000000000001').chargedPaise, w.settled[0].pricePaiseOverride);
+    return w.settled[0].pricePaiseOverride;
+  };
+  const p = await run({ news_shot: 3600, news_shot_max: 3900 });
+  assert.ok(p >= 3600 && p <= 3900, String(p));
+  assert.equal(p, 3600 + spreadPaise('sht_0000000000000001', 300));
+  assert.equal(await run({ news_shot: 3600, news_shot_max: 3900 }), p); // same shot, same price
+  assert.equal(await run({ news_shot: 3600, news_shot_max: 3900, news_shot_ai_image: 3900 }, true), 3900); // AI picture: ₹39
+  assert.equal(await run({ news_shot: 3600, news_shot_max: 3500 }), 3600); // a bad max is ignored
+  const seen = new Set(Array.from({ length: 200 }, (_, i) => spreadPaise(`sht_${i}`, 300)));
+  assert.ok(seen.size > 100 && Math.min(...seen) >= 0 && Math.max(...seen) <= 300);
 });
