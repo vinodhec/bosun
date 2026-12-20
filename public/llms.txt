@@ -1,0 +1,14 @@
+# Bosun
+
+> AI agents for small businesses in India. They do the work a business repeats every day or every week, and the owner checks the result.
+
+- Website agent: fixes bugs and builds features in the customer's own code, from a plain description.
+- Video agent: turns a news story or a property listing into a short video with a voice-over and a logo.
+- SEO agent: a weekly report from Google Search Console, with what to do next.
+- Lead agent: a short call brief before phoning an enquiry.
+- Marketing agent: a weekly plan and draft posts from the customer's own numbers, for approval.
+- Daily report agent: the team's day on WhatsApp every evening.
+
+Pricing: pay as you go from one wallet. A website fix that fails is not charged. Accounts are set up by us, one business at a time.
+
+Website: https://practicethedeal.com/

@@ -410,6 +410,7 @@ body {
   height: 2.25rem;
   border-radius: 1rem;
   background: linear-gradient(135deg, var(--color-brand-600), var(--color-brand-700));
+  color: #fff;
   font-size: 1rem;
   box-shadow: 0 15px 30px rgba(79, 70, 229, 0.2);
 }

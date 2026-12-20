@@ -18,6 +18,10 @@
         "headers": [{ "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }]
       },
       {
+        "source": "/samples/**",
+        "headers": [{ "key": "X-Robots-Tag", "value": "noindex, nofollow" }]
+      },
+      {
         "source": "/voices/**",
         "headers": [
           { "key": "X-Robots-Tag", "value": "noindex, nofollow" },

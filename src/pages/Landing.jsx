@@ -1,16 +1,19 @@
 import { Link } from 'react-router-dom';
 
-const CAPABILITIES = [
-  { icon: '🔧', title: 'Fix Issues', desc: 'Bugs, broken features, performance problems - we find and fix them.' },
-  { icon: '✨', title: 'Build Features', desc: 'New functionality, improvements, experiments - broken into shippable steps.' },
-  { icon: '🎨', title: 'Design Screens', desc: 'Modern, pixel-perfect UI components built to match your brand.' },
-  { icon: '📊', title: 'Analyze Competition', desc: 'See how you stack up against competitors - side-by-side.' },
+// The same six agents are listed in index.html (noscript + JSON-LD) and public/llms.txt: change all three.
+const AGENTS = [
+  { icon: '🔧', title: 'Website agent', desc: 'Describe a bug or a new feature in plain words. It makes the change in your own code, ready for you to review.' },
+  { icon: '🎬', title: 'Video agent', desc: 'Turns a news story or a property listing into a short video with a voice-over and your logo.' },
+  { icon: '🔎', title: 'SEO agent', desc: 'Reads your Google Search Console every week and tells you what moved and what to do next.' },
+  { icon: '📞', title: 'Lead agent', desc: 'Gives you a short call brief before you phone an enquiry: what they want and how to open.' },
+  { icon: '📣', title: 'Marketing agent', desc: 'Writes a weekly plan and draft posts from your own numbers. Nothing goes out until you approve it.' },
+  { icon: '🌙', title: 'Daily report agent', desc: "Sends your team's day to you on WhatsApp every evening." },
 ];
 
 const STEPS = [
-  { n: '1', t: 'Describe what you need', d: 'Tell us in plain words. Screenshots help us get it exactly right.' },
-  { n: '2', t: 'AI builds it', d: 'Our Managed Agent clones your repo, makes changes, and opens a PR.' },
-  { n: '3', t: 'Review and deploy', d: 'Test it, refine it, then merge to ship live. Done in minutes.' },
+  { n: '1', t: 'Tell us the repeated work', d: 'The job someone does by hand every day or every week.' },
+  { n: '2', t: 'We set up the agent', d: 'Connected to your website and your data, with your voice and your logo.' },
+  { n: '3', t: 'It works, you check', d: 'The agent does the job on time. You look at the result and decide.' },
 ];
 
 export default function Landing() {
@@ -33,34 +36,35 @@ export default function Landing() {
         <div className="animate-fade-up text-center">
           <span className="badge badge-brand mx-auto mb-6">
             <span aria-hidden>⚡</span>
-            AI-powered website management for small businesses
+            AI agents for small businesses in India
           </span>
         </div>
 
-        <h1 className="animate-fade-up animate-fade-up-delay-1 mt-8 text-5xl font-black tracking-tight text-ink sm:text-6xl sm:leading-[1.1]">
-          Get things done
+        <h1 className="animate-fade-up animate-fade-up-delay-1 mt-8 text-center text-5xl font-black tracking-tight text-ink sm:text-6xl sm:leading-[1.1]">
+          AI agents for the work
           {' '}
           <span className="bg-gradient-to-r from-brand-600 via-brand-500 to-teal-600 bg-clip-text text-transparent">
-            without the developers
+            you repeat every day
           </span>
         </h1>
-        <p className="animate-fade-up animate-fade-up-delay-2 mt-6 text-xl leading-relaxed text-ink-soft sm:text-2xl">
-          Fix bugs, build features, design screens, and analyze competitors. All with AI. Starting from ₹75.
+        <p className="animate-fade-up animate-fade-up-delay-2 mt-6 text-center text-xl leading-relaxed text-ink-soft sm:text-2xl">
+          Website fixes, short videos, SEO reports, call briefs. Bosun’s agents do the daily work, and you check it.
         </p>
 
         <div className="animate-fade-up animate-fade-up-delay-3 mt-10 flex flex-col gap-3 sm:flex-row sm:justify-center">
           <Link to="/auth" className="btn btn-primary btn-lg">
-            Get Started Free
+            Get started
           </Link>
-          <Link to="/auth" className="btn btn-outline btn-lg">
-            View pricing
-          </Link>
+          <a href="#agents" className="btn btn-outline btn-lg">
+            See the agents
+          </a>
         </div>
-        <p className="animate-fade-up animate-fade-up-delay-3 mt-4 text-center text-sm text-ink-muted">₹75 free credit • No payment required to start</p>
+        <p className="animate-fade-up animate-fade-up-delay-3 mt-4 text-center text-sm text-ink-muted">New accounts are set up by us, one business at a time.</p>
 
-        {/* Capabilities grid */}
-        <div className="mt-24 grid gap-6 sm:grid-cols-2">
-          {CAPABILITIES.map((cap, i) => (
+        {/* Agents */}
+        <h2 id="agents" className="mt-24 mb-12 text-center text-3xl font-bold text-ink">Pick the agent you need</h2>
+        <div className="grid gap-6 sm:grid-cols-2">
+          {AGENTS.map((cap, i) => (
             <div
               key={cap.title}
               className={`animate-fade-up card-subtle p-6 transition-all hover:shadow-md ${
@@ -95,8 +99,8 @@ export default function Landing() {
 
         {/* Trust signals */}
         <div className="mt-24 rounded-2xl border border-line bg-gradient-to-br from-brand-50 to-white p-8 text-center">
-          <p className="text-sm font-semibold uppercase tracking-widest text-brand-600">Trusted by small businesses</p>
-          <p className="mt-4 text-lg text-ink-soft">Fast, affordable, transparent pricing. You only pay when it is done.</p>
+          <p className="text-sm font-semibold uppercase tracking-widest text-brand-600">Simple pricing</p>
+          <p className="mt-4 text-lg text-ink-soft">Pay as you go from one wallet. A website fix that fails is never charged.</p>
         </div>
       </main>
 
