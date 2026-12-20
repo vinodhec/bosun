@@ -88,7 +88,7 @@ curl -sS https://practicethedeal.com/api/v1/catalogue -H "X-API-Key: $BOSUN_KEY"
 |---|---|---|---|
 | `headline` | string, ≤ 160 chars | yes | Shown in the headline band. |
 | `headline_lines` | 1–2 strings, ≤ 40 chars each | no | How to break the headline over two lines. Left out: split near the middle. |
-| `body` | string, ≤ 2000 chars, ≤ 12 sentences | yes | The text that is read out, sentence by sentence, with matching subtitles. |
+| `body` | string, ≤ 2000 chars, ≤ 12 sentences | yes | The text that is read out, sentence by sentence, with matching subtitles. Money may be written short (`ரூ.3,306 கோடி`, `₹500`, `Rs. 500`): the voice says it in full (`3,306 கோடி ரூபாய்`), the screen shows it as written. |
 | `language` | `"ta"` (default) or `"en"` | no | |
 | `images` | up to 6 public **https** URLs (JPEG/PNG/WebP, ≤ 8 MB each) | no | Shown in turn behind the text. A picture that cannot be fetched is skipped and listed in the video's `warnings`. With no images, or when none could be fetched, Bosun makes one picture with AI from the headline and news text (see `generate_image`) and the video says `generated_image: true`. |
 | `generate_image` | boolean, default `true` | no | Make a picture with AI when the video has no usable picture. The picture is a news-photo style scene that fits the story, with no text, logos or made-up photos of real people. If it cannot be made, the video uses your frame alone and `warnings` says so; the video is never failed for it. `false`: never make one (the frame is used alone, as before). |

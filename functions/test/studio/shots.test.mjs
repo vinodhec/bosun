@@ -488,3 +488,21 @@ test('shot price: a generated picture adds its cost × (2 + GST)', () => {
   assert.equal(withPic, Math.ceil((0.001 + 0.01 + SHOT_GENERATED_IMAGE_USD) * 2.18 * 90 * 100));
   assert.ok(withPic > base);
 });
+
+test('worker: the voice gets money written out, the screen keeps the copy as sent', async () => {
+  const db = fakeDb();
+  await queuedShot(db, { headline: 'நிறுவனத்திற்கு ரூ.3,306 கோடி அபராதம்', headline_lines: undefined, body: 'அபராதம் ரூ. 500 விதிக்கப்பட்டது. நோட்டீஸ் அனுப்பப்பட்டது.', language: 'ta' });
+  const w = workerDeps(db);
+  let said = '', shown = null;
+  const r = await processShot({
+    ...w.deps,
+    synth: async ({ text, voice }) => { said = text; return { pcm: fakeTake([1.5, 2, 1, 1]), sampleRate: SR, engine: voice.engine, chars: text.length }; },
+    render: async (o) => { shown = o; await fs.writeFile(o.outPath, Buffer.alloc(1000)); return { durationSec: 8 }; },
+  }, 'sht_0000000000000001');
+  assert.equal(r.ok, true, r.error);
+  assert.ok(said.startsWith('நிறுவனத்திற்கு 3,306 கோடி ரூபாய் அபராதம் அபராதம் 500 ரூபாய் விதிக்கப்பட்டது.'), said);
+  assert.equal(shown.segs[0], 'நிறுவனத்திற்கு ரூ.3,306 கோடி அபராதம்');
+  assert.equal(shown.segs[1], 'அபராதம் ரூ. 500 விதிக்கப்பட்டது.');
+  assert.equal(shown.spokenSegs.length, shown.segs.length);
+  assert.match(shown.ticker, /ரூ\.3,306 கோடி/);
+});

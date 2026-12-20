@@ -23,6 +23,7 @@ import { resolveSelection, paletteFor } from './catalogue.js';
 import { listAssets, recordMedia } from './library.js';
 import { BULLETIN_DIRECTION_TA, BULLETIN_DIRECTION_EN, pcmSeconds } from './tts.js';
 import { splitSentences, buildSegments, dateLabel } from './shotRender.js';
+import { spokenText } from './spoken.js';
 import { validatePostRequest } from '../publish/validate.js';
 import { shotChargePaise, shotTtsCostUsd, shotRenderCostUsd, shotImageCostUsd } from '../../shared/billing.js';
 
@@ -266,9 +267,10 @@ export async function processShot(deps, id) {
     const followSpoken = job.language === 'ta' ? brand.followSpoken : brand.followSpokenEn;
     const { segs, subtitled } = buildSegments({ headline: job.headline, sentences: job.sentences, followLine: followSpoken || '' });
 
-    // 1. one take of the whole bulletin
+    // 1. one take of the whole bulletin (money written out for the voice; the screen keeps the copy as sent)
+    const spokenSegs = segs.map((s) => spokenText(s, job.language));
     const take = await deps.synth({
-      voice: job.voice, text: segs.join(' '),
+      voice: job.voice, text: spokenSegs.join(' '),
       direction: job.language === 'ta' ? BULLETIN_DIRECTION_TA : BULLETIN_DIRECTION_EN,
     });
     const voiceSec = pcmSeconds(take);
@@ -316,7 +318,7 @@ export async function processShot(deps, id) {
     const outPath = path.join(dir, 'shot.mp4');
     const pal = paletteFor(job.background);
     const r = await deps.render({
-      pcm: take.pcm, sampleRate: take.sampleRate, segs, subtitled,
+      pcm: take.pcm, sampleRate: take.sampleRate, segs, spokenSegs, subtitled,
       headlineLines: job.headlineLines, label: job.label, pill: job.category, date: job.date,
       ticker: job.ticker || [job.headline, ...job.sentences.slice(0, 3)].join(' • ') + ' • ',
       breaking: job.breaking, palette: pal,
