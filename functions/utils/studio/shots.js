@@ -246,6 +246,12 @@ const initialsOf = (name) => String(name || 'B').split(/\s+/).filter(Boolean).sl
  * the shot has none that could be used (left out: no picture is made).
  * Never throws for a bad shot: the job ends 'failed' with a plain-words error and nothing is billed.
  */
+/** A whole number of paise in [0, range], fixed for a given shot id (so a retried shot is charged the same). */
+export function spreadPaise(id, range) {
+  if (!(range > 0)) return 0;
+  return createHash('sha256').update(`price:${id}`).digest().readUInt32BE(0) % (range + 1);
+}
+
 export async function processShot(deps, id) {
   const { db, storage, now } = deps;
   const ref = db.collection(SHOTS).doc(id);
@@ -341,10 +347,17 @@ export async function processShot(deps, id) {
     const imageCostUsd = shotImageCostUsd({ count: generated ? 1 : 0 });
     // A fixed per-org price wins (organisations/{id}.pricing.news_shot, paise; OrcaTek ₹36 from 16 Dec 2026);
     // a video with an AI-made picture uses pricing.news_shot_ai_image when set (OrcaTek ₹39, founder
-    // 17 Dec 2026), else the plain fixed price. Otherwise cost-plus. The wallet is ex-GST.
+    // 17 Dec 2026), else the plain price. Otherwise cost-plus. The wallet is ex-GST.
+    // pricing.news_shot_max (paise) turns the plain price into a range: each video pays an amount between
+    // news_shot and news_shot_max, seeded by the shot id so a retry charges the same (OrcaTek ₹36 to ₹39,
+    // founder 20 Dec 2026).
     const aiFixed = org.pricing?.news_shot_ai_image;
-    const fixed = generated && Number.isInteger(aiFixed) && aiFixed >= 0 ? aiFixed : org.pricing?.news_shot;
-    const pricePaise = Number.isInteger(fixed) && fixed >= 0 ? fixed : shotChargePaise({ ttsCostUsd, imageCostUsd, renderCostUsd });
+    const useAi = generated && Number.isInteger(aiFixed) && aiFixed >= 0;
+    const fixed = useAi ? aiFixed : org.pricing?.news_shot;
+    const maxPaise = org.pricing?.news_shot_max;
+    const pricePaise = !(Number.isInteger(fixed) && fixed >= 0)
+      ? shotChargePaise({ ttsCostUsd, imageCostUsd, renderCostUsd })
+      : !useAi && Number.isInteger(maxPaise) && maxPaise > fixed ? fixed + spreadPaise(id, maxPaise - fixed) : fixed;
     const settled = await deps.settle({
       db, orgId: job.orgId, service: 'news_shot', idempotencyKey: id, qty: 1, pricePaiseOverride: pricePaise,
       description: `News shot video (${job.headline.slice(0, 60)})`,

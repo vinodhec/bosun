@@ -208,7 +208,7 @@ Each ready video is charged once from your wallet at your organisation's agreed 
 (GST is on the top-up invoice, not on each video), returned as `charged_inr` and shown in the Studio.
 A new video is refused with `LOW_BALANCE` when the wallet is below your stop line (shown in the
 Studio's Billing tab). A video with a picture made by AI (`generated_image: true`) is charged at your
-agreed price for such videos when one is set (OrcaTek: ₹39 instead of ₹36); send `generate_image: false`
+agreed price for such videos when one is set (OrcaTek: ₹39; a plain video is ₹36 to ₹39); send `generate_image: false`
 to keep the plain price. With cost-based pricing (no agreed price per video) a video read by a
 premium voice (2, 3, 6, 7) costs about **₹55**, against about ₹2 to ₹4 with a standard voice; an
 agreed per-video price applies whatever the voice. Publishing the finished video is not charged
@@ -238,7 +238,9 @@ Reels have no music or background choice.
   Generated images = `shotImageCostUsd({ count })` at `SHOT_GENERATED_IMAGE_USD` ($0.04) a picture;
   the meter row's `extra` carries `imageCostUsd` and `generatedImages`, the job `cost.imageUsd`. An org
   with a fixed `pricing.news_shot` (OrcaTek ₹36) pays `pricing.news_shot_ai_image` (paise; OrcaTek 3900 = ₹39,
-  founder 17 Dec 2026) when a picture was made, else the plain fixed price.
+  founder 17 Dec 2026) when a picture was made, else the plain fixed price. With `pricing.news_shot_max`
+  (paise, above `news_shot`) the plain price is a range: `news_shot + spreadPaise(shotId, max - news_shot)`,
+  seeded by the shot id so a retry charges the same (OrcaTek 3600 to 3900 = ₹36 to ₹39, founder 20 Dec 2026).
 - AI picture (founder 17 Dec 2026): `utils/studio/shotImage.js` (prompt + one `generateContent` call,
   4:3 for the frame's 1000×780 picture window, `responseModalities` TEXT+IMAGE). Model from
   `geminiImageModel()` in `utils/gemini.js`: default `gemini-nano-banana-3`, override with
