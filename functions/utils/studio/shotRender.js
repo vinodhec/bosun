@@ -34,7 +34,7 @@ const SUB_W = W - 100, SUB_H = 330;
 export function splitSentences(body) {
   return String(body || '')
     .split(/\n+/)
-    .flatMap((p) => p.split(/(?<=[.!?।])\s+/u))
+    .flatMap((p) => p.split(/(?<=[.!?।])(?<!(?<![\u0B80-\u0BFFA-Za-z])(?:ரூ|Rs|INR)\.)\s+/iu)) // not after ரூ. / Rs.
     .map((s) => s.replace(/\s+/g, ' ').trim())
     .filter(Boolean);
 }
@@ -527,7 +527,7 @@ export async function mixAudio({ voice, sr, total, musicPath, dir }) {
 /**
  * Render one shot to `outPath`. Returns { durationSec, frames, segments, chunks }.
  * @param {object} o
- *   pcm Buffer (s16le mono), sampleRate, segs, subtitled, headlineLines, label, pill, date, ticker,
+ *   pcm Buffer (s16le mono), sampleRate, segs, spokenSegs? (segs as read out), subtitled, headlineLines, label, pill, date, ticker,
  *   breaking, palette, brand, pictures [Buffer], backgroundImage Buffer?, logo Buffer?, initials,
  *   musicPath?, dir (scratch), outPath, preset ('veryfast'), crf (20)
  */
@@ -535,7 +535,7 @@ export async function renderShot(o) {
   if (!fontsReady()) throw new Error('fonts not loaded');
   const sr = o.sampleRate || 24000;
   const x = pcmToFloat(o.pcm);
-  const cuts = segmentCuts(x, sr, o.segs);
+  const cuts = segmentCuts(x, sr, o.spokenSegs || o.segs); // cut by what was said
   const { T, SP, P, voiceEnd } = timeline(x, sr, cuts);
   const CH = chunks(wordTimes(o.segs, o.subtitled, SP, P));
   const total = voiceEnd + TAIL;
