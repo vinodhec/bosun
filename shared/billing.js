@@ -1174,6 +1174,24 @@ export function marketingCapState(billedPaise, capPaise = MARKETING_MONTHLY_CAP_
   return { state, fraction, percent: Math.min(100, Math.floor(fraction * 100)) };
 }
 
+/**
+ * Flat marketing plan (founder 22 Dec 2026): `org.marketingPlan = { type: 'flat', monthlyFeePaise,
+ * fromDate: 'YYYY-MM-DD' }` — a fixed monthly fee with AI usage included. Returns the plan when it
+ * is in force on the IST date of `ms`, else null. While it is in force marketing AI calls are
+ * recorded and still count toward the monthly ceiling (a safety stop), but are never debited per
+ * call. An org without the setting keeps per-call billing.
+ */
+export function flatMarketingPlan(org, ms = Date.now()) {
+  const p = org && org.marketingPlan;
+  if (!p || p.type !== 'flat') return null;
+  const from = String(p.fromDate || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) return null;
+  const today = new Date(ms + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+  if (today < from) return null;
+  const fee = Number(p.monthlyFeePaise);
+  return { type: 'flat', fromDate: from, monthlyFeePaise: Number.isInteger(fee) && fee > 0 ? fee : 0 };
+}
+
 /** Which marketing actions may spend AI money in each cap state. */
 export function marketingActionAllowed(state, action) {
   if (state === 'stopped') return false;

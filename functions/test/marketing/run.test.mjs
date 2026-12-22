@@ -1,0 +1,323 @@
+// The autopilot wake: claim, look, think, validate, limits, act (dry/live), chase, write.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { fakeDb } from '../publish/fakes.mjs';
+import * as R from '../../utils/marketingRun.js';
+import { runAutopilotSlot } from '../../handlers/marketingAutopilot.js';
+
+const NOW = Date.parse('2027-01-05T03:00:00Z'); // 08:30 IST, 5 Jan 2027
+const DATE = '2027-01-05';
+const HOUR = 3600 * 1000;
+
+function fakeBoard({ items = [], asOf = NOW, failOps = {} } = {}) {
+  const calls = [];
+  const ok = (op, extra = {}) => async (p) => {
+    calls.push({ op, ...p });
+    if (failOps[op]) return { ok: false, status: failOps[op].status, error: failOps[op].error };
+    return { ok: true, status: 200, ...extra };
+  };
+  return {
+    calls,
+    upsertGoal: ok('upsert_goal'),
+    upsertItem: ok('upsert_item', { created: true }),
+    addUpdate: ok('add_update', { added: true }),
+    linkDev: ok('link_dev'),
+    async listItemsSince(since) {
+      calls.push({ op: 'list', since });
+      return { ok: true, items, goals: [], asOf };
+    },
+  };
+}
+
+const spend = (usd = 0.01) => ({ bosunKeyCostUsd: usd, byokCostUsd: 0, calls: [{ model: 'fable' }] });
+const task = (o = {}) => ({
+  goalId: 'G1', slug: 'expired-owner-calls', title: 'Call 20 expired plot owners',
+  why: 'Expired owners already trusted us once; a call brings some back to post again.',
+  steps: ['Open the list', 'Call each owner', 'Note who agrees'], dueTime: '17:30', minutes: 60, proofRequired: true, ...o,
+});
+const thinker = (tasks, extra = {}) => {
+  const seen = [];
+  const fn = async (args) => {
+    seen.push(args);
+    return { text: typeof tasks === 'string' ? tasks : JSON.stringify({ tasks, note: 'test plan' }), spend: spend(), ...extra };
+  };
+  fn.seen = seen;
+  return fn;
+};
+
+function setup(mode = 'live', orgExtra = {}) {
+  const db = fakeDb();
+  db.collection('organisations').doc('o').set({
+    balance: 5000,
+    marketing: { enabled: true, dataUrl: 'https://cust.test/api/marketing-data', autopilot: { mode, goalSeed: 'maadiveedu', assignees: [{ key: 'vignesh', name: 'Vignesh', uid: 'uid-v' }] } },
+    ...orgExtra,
+  });
+  return db;
+}
+const run = (db, slot, deps) => R.runForOrg(db, 'o', { slot, deps: { secrets: {}, keys: {}, nowMs: NOW, ...deps } });
+
+// ── Pure pieces ──
+
+test('checkClaims flags prices, offers, discounts and promises; allow-listed phrases pass', () => {
+  assert.equal(R.checkClaims('Call 20 owners whose listings expired').ok, true);
+  assert.equal(R.checkClaims('Tell them it is zero brokerage').ok, true);
+  for (const bad of ['Only Rs 99 to post', 'Post for ₹149', 'Price 45 lakh', 'Free listing this week', '50% off for owners',
+    'Use coupon NEW', 'Guaranteed buyers', 'Verified plots only', 'Trusted by 10,000 owners', 'Best price in Thanjavur', 'Limited time offer', '2,500/- only', 'No.1 site']) {
+    assert.equal(R.checkClaims(bad).ok, false, bad);
+  }
+  assert.equal(R.checkClaims('Listing costs Rs 149', ['Rs 149']).ok, true);
+  assert.equal(R.checkClaims('Listing costs Rs 1490', ['Rs 149']).ok, false);
+  assert.deepEqual(R.checkClaims('Free and 10% off').hits.map((h) => h.kind).sort(), ['discount', 'offer']);
+});
+
+test('validateTask accepts a clean task and fills the stable externalId and due time', () => {
+  const ctx = { orgId: 'o', goalIds: new Set(['G1']), assignees: R.DEFAULT_ASSIGNEES, date: DATE, nowMs: NOW, allowedClaims: [] };
+  const v = R.validateTask(task(), ctx);
+  assert.equal(v.ok, true);
+  assert.equal(v.task.externalId, `o:G1:expired-owner-calls:${DATE}`);
+  assert.equal(v.task.dueAt, Date.parse('2027-01-05T12:00:00Z'));
+  assert.equal(v.task.assignee.name, 'Vignesh');
+  assert.deepEqual(v.task.steps, ['1. Open the list', '2. Call each owner', '3. Note who agrees']);
+});
+
+test('validateTask drops anything off-shape', () => {
+  const ctx = { orgId: 'o', goalIds: new Set(['G1']), assignees: R.DEFAULT_ASSIGNEES, date: DATE, nowMs: NOW, allowedClaims: [] };
+  const reason = (o) => R.validateTask(o, ctx).reason;
+  assert.equal(reason(null), 'not-an-object');
+  assert.equal(reason(task({ goalId: 'G9' })), 'goalId-not-open');
+  assert.equal(reason(task({ slug: 'Bad Slug' })), 'slug');
+  assert.equal(reason(task({ title: 'x' })), 'title');
+  assert.equal(reason(task({ steps: [] })), 'steps-count');
+  assert.equal(reason(task({ steps: [1, 2] })), 'steps-text');
+  assert.equal(reason(task({ dueTime: '5pm' })), 'dueTime');
+  assert.equal(reason(task({ dueTime: '07:00' })), 'due-in-past');
+  assert.equal(reason(task({ minutes: 1.5 })), 'minutes');
+  assert.equal(reason(task({ minutes: 600 })), 'minutes');
+  assert.equal(reason(task({ proofRequired: 'yes' })), 'proofRequired');
+  assert.equal(reason(task({ assignee: 'sagul' })), 'assignee');
+  assert.equal(reason(task({ price: 1 })), 'unknown-fields:price');
+  assert.match(reason(task({ title: 'Offer free listing to owners' })), /^claim:/);
+});
+
+test('applyDayLimits: 8 new items and 240 minutes a day per assignee, counting earlier wakes', () => {
+  const a = { key: 'vignesh' };
+  const mk = (i, minutes) => ({ externalId: `x${i}`, assignee: a, minutes });
+  const r1 = R.applyDayLimits(Array.from({ length: 9 }, (_, i) => mk(i, 10)));
+  assert.equal(r1.accepted.length, 8);
+  assert.equal(r1.refused[0].reason, 'limit:8-new-items-a-day');
+  const r2 = R.applyDayLimits([mk(1, 100), mk(2, 100), mk(3, 100)]);
+  assert.equal(r2.accepted.length, 2);
+  assert.equal(r2.refused[0].reason, 'limit:240-minutes-a-day');
+  // An update of an item planned earlier does not count as new and replaces its minutes.
+  const r3 = R.applyDayLimits([mk(1, 200)], { x1: { assignee: 'vignesh', minutes: 100 }, x2: { assignee: 'vignesh', minutes: 40 } });
+  assert.equal(r3.accepted.length, 1);
+  assert.equal(r3.planned.x1.minutes, 200);
+  // Another assignee has their own budget.
+  const r4 = R.applyDayLimits([{ externalId: 'y', assignee: { key: 'priya' }, minutes: 240 }], { x1: { assignee: 'vignesh', minutes: 240 } });
+  assert.equal(r4.accepted.length, 1);
+});
+
+test('parsePlanJson tolerates a fence and rejects junk', () => {
+  assert.deepEqual(R.parsePlanJson('```json\n{"tasks":[]}\n```'), { tasks: [] });
+  assert.equal(R.parsePlanJson('no json here'), null);
+  assert.equal(R.parsePlanJson('{"tasks": [}'), null);
+});
+
+test('autopilotConfig: off by default, Vignesh by default, board URL from the data URL origin', () => {
+  const c = R.autopilotConfig({ marketing: { dataUrl: 'https://cust.test/api/x' } });
+  assert.equal(c.mode, 'off');
+  assert.equal(c.assignees[0].name, 'Vignesh');
+  assert.equal(c.boardBaseUrl, 'https://cust.test');
+  assert.equal(R.autopilotConfig({ marketing: { autopilot: { mode: 'yes' } } }).mode, 'off');
+});
+
+// ── The wake ──
+
+test('mode off (and no setting at all) does nothing', async () => {
+  const db = setup('off');
+  const board = fakeBoard();
+  assert.equal((await run(db, '0830', { board, think: thinker([task()]) })).skipped, 'mode-off');
+  assert.equal(board.calls.length, 0);
+  assert.equal(db.raw(R.RUNS_COL, `o__${DATE}__0830`), undefined);
+});
+
+test('low wallet balance skips the org', async () => {
+  const db = setup('live', { balance: 10 });
+  assert.equal((await run(db, '0830', { board: fakeBoard(), think: thinker([task()]) })).skipped, 'low-balance');
+});
+
+test('the claim makes a repeated trigger for the same slot and day a no-op', async () => {
+  const db = setup('live');
+  const board = fakeBoard();
+  const think = thinker([task()]);
+  const a = await run(db, '0830', { board, think });
+  assert.equal(a.status, 'done');
+  const b = await run(db, '0830', { board, think });
+  assert.equal(b.skipped, 'already-claimed');
+  assert.equal(b.opId, `o:0830:${DATE}`);
+  assert.equal(think.seen.length, 1);
+  assert.equal(board.calls.filter((c) => c.op === 'upsert_item').length, 1);
+});
+
+test('live: goals first, then the item with the stable key; minutes stay on our side', async () => {
+  const db = setup('live');
+  const board = fakeBoard();
+  await run(db, '0830', { board, think: thinker([task()]) });
+  const ops = board.calls.map((c) => c.op);
+  assert.deepEqual(ops, ['list', 'upsert_goal', 'upsert_goal', 'upsert_goal', 'upsert_goal', 'upsert_goal', 'upsert_item']);
+  const item = board.calls.find((c) => c.op === 'upsert_item');
+  assert.equal(item.externalId, `o:G1:expired-owner-calls:${DATE}`);
+  assert.equal(item.assigneeName, 'Vignesh');
+  assert.equal(item.assigneeUid, 'uid-v');
+  assert.equal(item.minutes, undefined);
+  assert.equal(item.steps[0], '1. Open the list');
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+  assert.equal(rec.status, 'done');
+  assert.equal(rec.mode, 'live');
+  assert.equal(rec.opsSent.length, 6);
+  assert.equal(rec.wouldSend.length, 0);
+  // Goals are marked synced, so the next wake does not resend them.
+  const board2 = fakeBoard();
+  await run(db, '1300', { board: board2, think: thinker([]), nowMs: NOW + 4.5 * HOUR });
+  assert.equal(board2.calls.filter((c) => c.op === 'upsert_goal').length, 0);
+});
+
+test('dry: no board writes; the would-be ops are on the run record', async () => {
+  const db = setup('dry');
+  const board = fakeBoard();
+  const r = await run(db, '0830', { board, think: thinker([task()]) });
+  assert.equal(r.mode, 'dry');
+  assert.deepEqual(board.calls.map((c) => c.op), ['list']);
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+  assert.equal(rec.opsSent.length, 0);
+  assert.equal(rec.wouldSend.filter((o) => o.op === 'upsert_goal').length, 5);
+  const item = rec.wouldSend.find((o) => o.op === 'upsert_item');
+  assert.equal(item.externalId, `o:G1:expired-owner-calls:${DATE}`);
+  assert.equal(item.minutes, 60);
+});
+
+test('invalid tasks are dropped and logged; a non-JSON reply is recorded', async () => {
+  const db = setup('live');
+  const board = fakeBoard();
+  await run(db, '0830', { board, think: thinker([task(), task({ slug: 'free-offer', title: 'Tell owners about the free offer' }), task({ goalId: 'G7', slug: 'x-y-z' }), 'not a task']) });
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+  assert.equal(board.calls.filter((c) => c.op === 'upsert_item').length, 1);
+  assert.deepEqual(rec.dropped.map((d) => d.reason.split(':')[0]), ['claim', 'goalId-not-open', 'not-an-object']);
+
+  const db2 = setup('live');
+  await run(db2, '0830', { board: fakeBoard(), think: thinker('Sorry, I cannot help with that.') });
+  assert.equal(db2.raw(R.RUNS_COL, `o__${DATE}__0830`).dropped[0].reason, 'reply-not-json');
+});
+
+test('day limits hold across wakes', async () => {
+  const db = setup('live');
+  const board = fakeBoard();
+  const many = Array.from({ length: 6 }, (_, i) => task({ slug: `calls-batch-${i}`, minutes: 20 }));
+  await run(db, '0830', { board, think: thinker(many) });
+  const more = Array.from({ length: 4 }, (_, i) => task({ slug: `more-calls-${i}`, minutes: 20 }));
+  await run(db, '1300', { board, think: thinker(more), nowMs: NOW + 4.5 * HOUR });
+  assert.equal(board.calls.filter((c) => c.op === 'upsert_item').length, 8);
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__1300`);
+  assert.equal(rec.opsRefused.filter((o) => o.reason === 'limit:8-new-items-a-day').length, 2);
+  // A new day starts a fresh budget.
+  const next = await run(db, '0830', { board, think: thinker([task({ slug: 'next-day-calls' })]), nowMs: NOW + 24 * HOUR });
+  assert.equal(next.planned, 1);
+});
+
+test('a board refusal is recorded with its reason and does not use up the day budget', async () => {
+  const db = setup('live');
+  const board = fakeBoard({ failOps: { upsert_item: { status: 404, error: 'unknown_goal' } } });
+  await run(db, '0830', { board, think: thinker([task()]) });
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+  assert.deepEqual(rec.opsRefused.map((o) => [o.op, o.reason, o.status]), [['upsert_item', 'unknown_goal', 404]]);
+  assert.deepEqual(db.raw(R.STATE_COL, 'o').day.planned.live, {});
+});
+
+test('chasing: one reminder a day per past-due item; blocked over 24 h is listed', async () => {
+  const items = [
+    { itemId: 'late', kind: 'person', title: 'Call owners', status: 'todo', dueAt: NOW - 2 * HOUR, updatedAtMs: NOW - 30 * HOUR, steps: [] },
+    { itemId: 'ontime', kind: 'person', title: 'Later', status: 'doing', dueAt: NOW + 10 * HOUR, updatedAtMs: NOW - HOUR },
+    { itemId: 'finished', kind: 'person', title: 'Done', status: 'done', dueAt: NOW - 5 * HOUR, updatedAtMs: NOW - HOUR },
+    { itemId: 'stuck', kind: 'person', title: 'Meta account', status: 'blocked', blockedReason: 'needs card', dueAt: NOW + HOUR, updatedAtMs: NOW - 30 * HOUR },
+    { itemId: 'stuck-new', kind: 'person', title: 'New block', status: 'blocked', updatedAtMs: NOW - HOUR },
+  ];
+  const db = setup('live');
+  const board = fakeBoard({ items });
+  await run(db, '0830', { board, think: thinker([]) });
+  const chases = board.calls.filter((c) => c.op === 'add_update');
+  assert.deepEqual(chases.map((c) => c.itemId), ['late']);
+  assert.equal(chases[0].updateId, `bosun-chase-${DATE}`);
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+  assert.deepEqual(rec.blocked.map((b) => [b.itemId, b.blockedForHours]), [['stuck', 30]]);
+
+  // Same day, next wake: nothing changed on the board, no second reminder.
+  const board2 = fakeBoard({ items: [] });
+  await run(db, '1300', { board: board2, think: thinker([]), nowMs: NOW + 4.5 * HOUR });
+  assert.equal(board2.calls.filter((c) => c.op === 'add_update').length, 0);
+  // Next day: reminded again with that day's key; the other item is now past due too.
+  const board3 = fakeBoard({ items: [] });
+  await run(db, '0830', { board: board3, think: thinker([]), nowMs: NOW + 24 * HOUR });
+  const c3 = board3.calls.filter((c) => c.op === 'add_update');
+  assert.deepEqual(c3.map((c) => [c.itemId, c.updateId]), [['late', 'bosun-chase-2027-01-06'], ['ontime', 'bosun-chase-2027-01-06']]);
+});
+
+test('cursor: starts at 0, then moves to the board asOf', async () => {
+  const db = setup('live');
+  const b1 = fakeBoard({ asOf: NOW - 1000 });
+  await run(db, '0830', { board: b1, think: thinker([]) });
+  assert.equal(b1.calls[0].since, 0);
+  assert.equal(db.raw(R.STATE_COL, 'o').cursorMs, NOW - 1000);
+  const b2 = fakeBoard({ asOf: NOW + 4 * HOUR });
+  await run(db, '1300', { board: b2, think: thinker([]), nowMs: NOW + 4.5 * HOUR });
+  assert.equal(b2.calls[0].since, NOW - 1000);
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__1300`);
+  assert.deepEqual(rec.cursor, { from: NOW - 1000, to: NOW + 4 * HOUR });
+});
+
+test('cost is recorded as included usage, the wallet is not touched; a decision-log record is written', async () => {
+  const db = setup('live');
+  await run(db, '0830', { board: fakeBoard(), think: thinker([task()]) });
+  const log = db.raw('usage_meter_log', `o:${R.SERVICE}:run:o:0830:${DATE}`);
+  assert.equal(log.debitInr, 0);
+  assert.equal(log.included, true);
+  assert.ok(log.pricePaise > 0);
+  assert.equal(db.raw('organisations', 'o').balance, 5000);
+  assert.equal((await db.collection('transactions').where('orgId', '==', 'o').get()).docs.length, 0);
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+  assert.equal(rec.cost.pricePaise, log.pricePaise);
+  const decisions = (await db.collection('marketing_decisions').where('orgId', '==', 'o').get()).docs.map((d) => d.data());
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].status, 'record');
+  assert.match(decisions[0].text, /Autopilot 08:30 run/);
+});
+
+test('at the monthly AI ceiling the planning call is skipped, but chasing still runs', async () => {
+  const db = setup('live');
+  db.collection('marketing_usage').doc('o__202701').set({ includedPaise: 300000 });
+  const think = thinker([task()]);
+  const items = [{ itemId: 'late', kind: 'person', title: 'Call', status: 'todo', dueAt: NOW - HOUR, updatedAtMs: NOW - HOUR }];
+  const board = fakeBoard({ items });
+  await run(db, '0830', { board, think });
+  assert.equal(think.seen.length, 0);
+  assert.equal(board.calls.filter((c) => c.op === 'add_update').length, 1);
+  assert.match(db.raw(R.RUNS_COL, `o__${DATE}__0830`).note, /ceiling/);
+});
+
+test('the think call gets the open goals and the default assignee in its prompt', async () => {
+  const db = setup('live');
+  const think = thinker([]);
+  await run(db, '0830', { board: fakeBoard(), think });
+  const p = think.seen[0].prompt;
+  assert.match(p, /G1 Owners posting themselves/);
+  assert.match(p, /vignesh \(Vignesh\)/);
+  assert.match(p, /next target 30 a week by 2027-03-31/);
+});
+
+test('the scheduled slot runs only orgs in dry or live mode', async () => {
+  const db = setup('dry');
+  db.collection('organisations').doc('p').set({ balance: 5000, marketing: { autopilot: { mode: 'off' } } });
+  db.collection('organisations').doc('q').set({ balance: 5000 });
+  const out = await runAutopilotSlot(db, '0830', { board: fakeBoard(), think: thinker([]), secrets: {}, keys: {}, nowMs: NOW, fetchNumbers: async () => ({ ok: true }) });
+  assert.deepEqual(out.map((r) => r.orgId), ['o']);
+  assert.equal(out[0].status, 'done');
+});

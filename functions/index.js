@@ -196,6 +196,11 @@ export { leadBriefNow } from './handlers/leadBrief.js';
 export { marketingAgent } from './handlers/marketingAgent.js';
 export { marketingAdsWatch } from './handlers/marketingAds.js';
 
+// Marketing autopilot (phase 1): IST 08:30 / 13:00 / 18:00 — reads the customer's Work board, plans
+// person tasks with one model call, chases late items in code, logs a run record. Per org
+// `marketing.autopilot.mode` 'off' (default) | 'dry' | 'live'. Model cost recorded, never debited.
+export { marketingAutopilotMorning, marketingAutopilotMidday, marketingAutopilotEvening } from './handlers/marketingAutopilot.js';
+
 // Composed reports: weekly intelligence (Mon 03:30 IST) + monthly proof-of-value (1st 04:00 IST) —
 // deterministic aggregates from our ledgers, Flash prose, delivered to the platform's report ingest.
 export { weeklyIntelligence, monthlyProofOfValue } from './handlers/intelligenceReports.js';

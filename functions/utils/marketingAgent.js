@@ -175,8 +175,11 @@ export async function listDecisions(db, orgId) {
   return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (b.number || 0) - (a.number || 0));
 }
 
-/** Append a numbered decision. `overrules` (a number) marks that earlier decision overruled — it stays on file. */
-export async function addDecision(db, orgId, { text, by = '', overrules = null }) {
+/** Append a numbered decision. `overrules` (a number) marks that earlier decision overruled — it stays on file.
+ * `status: 'record'` files a log entry (the autopilot's run notes) that is listed but never injected
+ * into a conversation's system prompt, which only takes `active` decisions.
+ */
+export async function addDecision(db, orgId, { text, by = '', overrules = null, status = 'active' }) {
   const clean = String(text || '').trim().slice(0, 600);
   if (clean.length < 8) return { error: 'too-short' };
   return db.runTransaction(async (tx) => {
@@ -187,7 +190,7 @@ export async function addDecision(db, orgId, { text, by = '', overrules = null }
     if (target) tx.update(target.ref, { status: 'overruled', overruledBy: number });
     const ref = db.collection(COL.decisions).doc();
     tx.set(ref, {
-      orgId, number, text: clean, by: String(by).slice(0, 80), status: 'active',
+      orgId, number, text: clean, by: String(by).slice(0, 80), status: status === 'record' ? 'record' : 'active',
       ...(target ? { overrules: Number(overrules) } : {}), atMs: Date.now(), at: FieldValue.serverTimestamp(),
     });
     return { id: ref.id, number };
@@ -396,9 +399,9 @@ export async function fableLoop(ctx, { system, messages, effort = 'medium', maxT
  * Everyday chat on the customer's own ChatGPT key, same tools. Stateless on OpenAI's side: we pass
  * the plain transcript in and carry the function-call items ourselves within the turn.
  */
-export async function openaiLoop(ctx, { system, transcript, what = 'chat' }) {
+export async function openaiLoop(ctx, { system, transcript, what = 'chat', tools: toolDefs = TOOLS }) {
   const model = ctx.keys.openaiModel || DEFAULT_OPENAI_MODEL;
-  const tools = TOOLS.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.input_schema }));
+  const tools = toolDefs.map((t) => ({ type: 'function', name: t.name, description: t.description, parameters: t.input_schema }));
   const input = transcript.map((m) => ({ role: m.role, content: m.text }));
   let text = '';
   for (let step = 0; step < MAX_TOOL_STEPS; step++) {
@@ -573,7 +576,7 @@ export async function decideDraft(db, orgId, { id, decision, by = '', note = '',
 
 const chatDocId = (orgId, chatId) => `${orgId}__${chatId}`;
 
-function newCtx({ db, orgId, keys, fetchNumbers, profile }) {
+export function newCtx({ db, orgId, keys, fetchNumbers, profile }) {
   return { db, orgId, keys: keys || {}, fetchNumbers, profile: profile || {}, spend: newSpend(), proposed: [], drafts: [], draftsThisTurn: 0 };
 }
 

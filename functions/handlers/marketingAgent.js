@@ -12,7 +12,9 @@
  *   4. Settle: the real provider cost of the action, priced by marketingChargePaise (the only
  *      place the multipliers live), idempotent on the caller's key, same accrual discipline as the
  *      other lanes. A paused org is waived and logged; waived spend still counts toward the cap,
- *      so a free trial cannot run past it.
+ *      so a free trial cannot run past it. An org on a flat marketing plan (`marketingPlan`, from its
+ *      fromDate in IST) is recorded as `included` and never debited; that spend still counts toward
+ *      the cap, which stays as a safety stop on our cost.
  *
  * `handleMarketing` is the whole request minus HTTP, so it can be driven directly in tests.
  */
@@ -24,7 +26,7 @@ import { walletHalts, logWalletSkip } from '../utils/walletGate.js';
 import { signPayload } from '../utils/sourcing.js';
 import {
   marketingChargePaise, marketingCapState, marketingActionAllowed, MARKETING_MONTHLY_CAP_PAISE,
-  accrueComposeCharge, isServicePaused,
+  accrueComposeCharge, isServicePaused, flatMarketingPlan,
 } from '../shared/billing.js';
 import * as M from '../utils/marketingAgent.js';
 
@@ -39,15 +41,19 @@ const AI_ACTIONS = new Set(['chat', 'draft', 'weekly_plan', 'distill']);
 export const monthKey = (ms = Date.now()) => new Date(ms + 5.5 * 3600 * 1000).toISOString().slice(0, 7).replace('-', '');
 const cleanKey = (s) => String(s || '').replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 120);
 
-async function usageOf(db, orgId, month = monthKey()) {
+export async function usageOf(db, orgId, month = monthKey()) {
   const snap = await db.collection(USAGE).doc(`${orgId}__${month}`).get();
   const u = snap.exists ? snap.data() : {};
-  return { billedPaise: Number(u.billedPaise) || 0, waivedPaise: Number(u.waivedPaise) || 0, calls: Number(u.calls) || 0 };
+  return {
+    billedPaise: Number(u.billedPaise) || 0, waivedPaise: Number(u.waivedPaise) || 0,
+    includedPaise: Number(u.includedPaise) || 0, calls: Number(u.calls) || 0,
+  };
 }
 
 /** What the customer sees: a percentage of the monthly budget and a state. No rupee breakdown. */
-function publicStatus(usage, capPaise) {
-  const s = marketingCapState(usage.billedPaise + usage.waivedPaise, capPaise);
+export function publicStatus(usage, capPaise) {
+  // Included (flat-plan and autopilot) usage counts toward the ceiling too: it is a safety stop on our cost.
+  const s = marketingCapState(usage.billedPaise + usage.waivedPaise + (usage.includedPaise || 0), capPaise);
   return { state: s.state, percent: s.percent, capInr: Math.round(capPaise / 100), month: monthKey() };
 }
 
@@ -72,12 +78,12 @@ export function platformNumbers({ orgId, dataUrl, secret }) {
  * Charge one action. Idempotent on `key`: a second settle for the same key reads the stored row
  * and charges nothing. Returns what was charged and the month's usage after it.
  */
-export async function settleMarketing(db, { orgId, action, key, spend }) {
+export async function settleMarketing(db, { orgId, action, key, spend, nowMs = Date.now() }) {
   const pricePaise = marketingChargePaise(spend);
-  const month = monthKey();
+  const month = monthKey(nowMs);
   const logRef = db.collection(METER_LOG).doc(`${orgId}:${SERVICE}:${action}:${key}`);
   const usageRef = db.collection(USAGE).doc(`${orgId}__${month}`);
-  const out = { pricePaise, chargedPaise: 0, waived: false, alreadyBilled: false };
+  const out = { pricePaise, chargedPaise: 0, waived: false, included: false, alreadyBilled: false };
   if (pricePaise <= 0) return out;
   await db.runTransaction(async (tx) => {
     const orgRef = db.collection('organisations').doc(orgId);
@@ -98,6 +104,13 @@ export async function settleMarketing(db, { orgId, action, key, spend }) {
       bosunKeyCostUsd: FieldValue.increment(spend.bosunKeyCostUsd), byokCostUsd: FieldValue.increment(spend.byokCostUsd),
       updatedAt: FieldValue.serverTimestamp(),
     };
+    // A flat monthly plan in force: record the call, count it toward the ceiling, debit nothing.
+    if (flatMarketingPlan(org, nowMs)) {
+      tx.set(logRef, { ...base, debitInr: 0, included: true, includedPaise: pricePaise });
+      tx.set(usageRef, { ...usageInc, includedPaise: FieldValue.increment(pricePaise) }, { merge: true });
+      out.included = true;
+      return;
+    }
     if (isServicePaused(org, SERVICE)) {
       tx.set(logRef, { ...base, debitInr: 0, waived: true, waivedPaise: pricePaise });
       tx.set(usageRef, { ...usageInc, waivedPaise: FieldValue.increment(pricePaise) }, { merge: true });
@@ -204,7 +217,7 @@ export async function handleMarketing({ db, body, deps = {} }) {
   const { spend, ...publicResult } = result;
   const billing = await settleMarketing(db, { orgId, action, key, spend });
   console.log('marketingAgent:settle', orgId, action, JSON.stringify({
-    pricePaise: billing.pricePaise, charged: billing.chargedPaise, waived: billing.waived,
+    pricePaise: billing.pricePaise, charged: billing.chargedPaise, waived: billing.waived, included: billing.included,
     bosunUsd: Number(spend.bosunKeyCostUsd.toFixed(5)), byokUsd: Number(spend.byokCostUsd.toFixed(5)),
   }));
   const after = publicStatus(await usageOf(db, orgId), capPaise);
