@@ -15,6 +15,7 @@ export const LIMITS = {
   IG_CAPTION: 2200,
   IG_HASHTAGS: 30,
   IG_ITEMS: 10,
+  FB_MESSAGE: 63206,
   YT_TITLE: 100,
   YT_DESCRIPTION_BYTES: 5000,
   YT_TAGS_TOTAL: 500,
@@ -25,6 +26,7 @@ export const LIMITS = {
 export const SKIP_REASONS = {
   youtubeNeedsVideo: 'YouTube needs a video',
   instagramNeedsMedia: 'Instagram needs an image or a video',
+  facebookNeedsContent: 'Facebook needs text, an image or a video',
 };
 
 const URL_RE = /https?:\/\/[^\s]+/giu;
@@ -72,7 +74,7 @@ const str = (v) => (typeof v === 'string' ? v : v == null ? '' : null);
  * @returns {{ ok: true, post: object } | { ok: false, errors: {field:string, message:string}[] }}
  * `post` is normalized: { idempotencyKey, text, caption, title, description, tags, media, thumbnailUrl,
  * autoThumbnail? (only when false),
- * targets, publishAtMs, routing: { x|instagram|youtube: { run:boolean, reason?, kind? } } }
+ * targets, publishAtMs, routing: { x|instagram|youtube|facebook: { run:boolean, reason?, kind? } } }
  */
 export function validatePostRequest(body, nowMs = Date.now()) {
   const errors = [];
@@ -87,10 +89,10 @@ export function validatePostRequest(body, nowMs = Date.now()) {
 
   // targets
   let targets = [];
-  if (!Array.isArray(body.targets) || !body.targets.length) err('targets', 'targets must be a non-empty array of "x", "instagram", "youtube".');
+  if (!Array.isArray(body.targets) || !body.targets.length) err('targets', 'targets must be a non-empty array of "x", "instagram", "youtube", "facebook".');
   else {
     for (const t of body.targets) {
-      if (!PLATFORMS.includes(t)) err('targets', `Unknown target "${t}". Use "x", "instagram" or "youtube".`);
+      if (!PLATFORMS.includes(t)) err('targets', `Unknown target "${t}". Use "x", "instagram", "youtube" or "facebook".`);
     }
     targets = PLATFORMS.filter((p) => body.targets.includes(p));
   }
@@ -170,6 +172,16 @@ export function validatePostRequest(body, nowMs = Date.now()) {
       if (n > LIMITS.IG_CAPTION) err('caption', `caption is ${n} characters; Instagram allows ${LIMITS.IG_CAPTION}.`);
       const h = countHashtags(fields.caption);
       if (h > LIMITS.IG_HASHTAGS) err('caption', `caption has ${h} hashtags; Instagram allows ${LIMITS.IG_HASHTAGS}.`);
+    }
+  }
+  if (targets.includes('facebook')) {
+    // Facebook Page: the caption is the message (falls back to text). Kinds: text, photo, album, video.
+    const message = fields.caption || fields.text;
+    if (kind === 'none' && !message) routing.facebook = { run: false, reason: SKIP_REASONS.facebookNeedsContent };
+    else {
+      routing.facebook = { run: true, kind: kind === 'video' ? 'video' : images.length > 1 ? 'album' : images.length ? 'photo' : 'text' };
+      const n = charLength(message);
+      if (n > LIMITS.FB_MESSAGE) err('caption', `caption is ${n} characters; Facebook allows ${LIMITS.FB_MESSAGE}.`);
     }
   }
   if (targets.includes('youtube')) {

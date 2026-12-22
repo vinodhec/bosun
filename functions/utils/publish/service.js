@@ -23,13 +23,14 @@ import { studioStyle } from '../studio/style.js';
 import * as X from './x.js';
 import * as YT from './youtube.js';
 import * as IG from './instagram.js';
+import * as FB from './facebook.js';
 
 export const IDEMPOTENCY = 'publishIdempotency';
 export const API_KEYS = 'publishApiKeys';
 export const OAUTH_STATES = 'publishOauthStates';
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
-export const PUBLISHERS = { x: X.publishX, instagram: IG.publishInstagram, youtube: YT.publishYouTube };
+export const PUBLISHERS = { x: X.publishX, instagram: IG.publishInstagram, youtube: YT.publishYouTube, facebook: FB.publishFacebook };
 
 /** Hash of what the caller asked for, so a reused idempotency_key with a different body is caught. */
 export function bodyHash(post) {
@@ -228,7 +229,7 @@ export async function authorizeUrlFor({ db, key, env, nowMs }, orgId, platform) 
     return X.authorizeUrl({ clientId: creds.clientId, redirectUri: redirect, state, codeChallenge: challenge });
   }
   const state = await saveOauthState(db, { orgId, platform, nowMs });
-  return (platform === 'youtube' ? YT : IG).authorizeUrl({ clientId: creds.clientId, redirectUri: redirect, state });
+  return ({ youtube: YT, facebook: FB }[platform] || IG).authorizeUrl({ clientId: creds.clientId, redirectUri: redirect, state });
 }
 
 // ── wiring ────────────────────────────────────────────────────────────────────────────────────
@@ -246,6 +247,7 @@ export function makeRefreshers({ db, fetch, key }) {
     x: async ({ orgId, refreshToken }) => { const c = await creds(orgId, 'x'); return X.refreshToken({ fetch, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken }); },
     youtube: async ({ orgId, refreshToken }) => { const c = await creds(orgId, 'youtube'); return YT.refreshToken({ fetch, clientId: c.clientId, clientSecret: c.clientSecret, refreshToken }); },
     instagram: ({ accessToken }) => IG.refreshToken({ fetch, accessToken }),
+    facebook: () => FB.refreshToken(),
   };
 }
 

@@ -2,7 +2,7 @@
  * Social publishing: static configuration. Nothing here is per organisation and nothing here is a
  * secret. Per-org state lives on the org (utils/publish/orgs.js):
  *   organisations/{orgId}.publish   on/off switch, rate limit, connected-account mirror (non-secret)
- *   orgSecrets/{orgId}.publishApps  the org's own X / Google / Instagram app credentials (encrypted)
+ *   orgSecrets/{orgId}.publishApps  the org's own X / Google / Instagram / Meta app credentials (encrypted)
  *   publishTokens/{orgId}__{p}      the org's connected-account tokens (encrypted)
  *
  * The only Secret Manager secrets are service-wide (bound in handlers/publish.js):
@@ -11,8 +11,8 @@
  */
 import { defineSecret } from 'firebase-functions/params';
 
-export const PLATFORMS = ['x', 'instagram', 'youtube'];
-export const PLATFORM_NAMES = { x: 'X', instagram: 'Instagram', youtube: 'YouTube' };
+export const PLATFORMS = ['x', 'instagram', 'youtube', 'facebook'];
+export const PLATFORM_NAMES = { x: 'X', instagram: 'Instagram', youtube: 'YouTube', facebook: 'Facebook Page' };
 
 export const PUBLISH_ADMIN_KEY = defineSecret('PUBLISH_ADMIN_KEY');
 export const PUBLISH_TOKEN_KEY = defineSecret('PUBLISH_TOKEN_KEY');

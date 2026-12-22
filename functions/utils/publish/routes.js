@@ -19,8 +19,8 @@
  *   POST   /api/publish/v1/admin/orgs/{orgId}/api-keys         { label, rate_limit_per_minute } → key, once
  *   GET    /api/publish/v1/admin/orgs/{orgId}/api-keys         prefix + metadata only
  *   DELETE /api/publish/v1/admin/orgs/{orgId}/api-keys/{keyId}
- *   GET|POST /oauth/{x|youtube|instagram}/start?org_id=        → { authorize_url } for that org
- *   GET  /oauth/{x|youtube|instagram}/callback                 the platforms redirect here
+ *   GET|POST /oauth/{x|youtube|instagram|facebook}/start?org_id=  → { authorize_url } for that org
+ *   GET  /oauth/{x|youtube|instagram|facebook}/callback                 the platforms redirect here
  *   GET  /publish-admin                                        the internal upload screen
  *
  *   Customer API (same X-API-Key, utils/studio/api.js): POST /api/v1/shots, GET /api/v1/shots/{id},
@@ -41,6 +41,7 @@ import { renderAdminPage, renderResultPage } from './adminPage.js';
 import * as X from './x.js';
 import * as YT from './youtube.js';
 import * as IG from './instagram.js';
+import * as FB from './facebook.js';
 import { customerRoute } from '../studio/api.js';
 
 function sendJson(res, status, body) {
@@ -186,6 +187,10 @@ async function oauthCallback(req, res, ctx, platform) {
       account = await X.getMe({ fetch: ctx.fetch, accessToken: t.accessToken });
     } else if (platform === 'youtube') {
       t = await YT.exchangeCode(args);
+    } else if (platform === 'facebook') {
+      // The Page token is what gets stored; the org may pin which Page (organisations/{id}.publish.facebookPageId).
+      t = await FB.exchangeCode({ ...args, pageId: org.publish?.facebookPageId || null });
+      account = t.account;
     } else {
       t = await IG.exchangeCode(args);
       account = await IG.getMe({ fetch: ctx.fetch, accessToken: t.accessToken }).catch(() => ({ id: t.userId, username: null }));
@@ -242,7 +247,7 @@ async function adminRoute(req, res, ctx, path, method) {
     return fail(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or PATCH.');
   }
 
-  let mm = rest.match(/^\/apps\/(x|youtube|instagram)$/);
+  let mm = rest.match(/^\/apps\/(x|youtube|instagram|facebook)$/);
   if (mm) {
     if (method !== 'PUT') return fail(res, 405, 'METHOD_NOT_ALLOWED', 'Use PUT.');
     const clientId = typeof b.client_id === 'string' ? b.client_id.trim() : '';
@@ -292,7 +297,7 @@ export async function handle(req, res, ctx) {
       return sendHtml(res, 200, renderAdminPage());
     }
 
-    let m = path.match(/^\/oauth\/(x|youtube|instagram)\/(start|callback)$/);
+    let m = path.match(/^\/oauth\/(x|youtube|instagram|facebook)\/(start|callback)$/);
     if (m) {
       if (m[2] === 'start') {
         if (method !== 'GET' && method !== 'POST') return fail(res, 405, 'METHOD_NOT_ALLOWED', 'Use GET or POST.');

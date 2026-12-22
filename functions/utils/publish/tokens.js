@@ -132,6 +132,7 @@ export function makeTokenStore({ db, key, refreshers, now = Date.now, sleep = re
 export function needsMaintenanceRefresh(doc, nowMs) {
   if (doc.needsReconnect) return false;
   const day = 24 * 3600 * 1000;
+  if (doc.platform === 'facebook') return false; // Page and system-user tokens do not expire or refresh
   if (doc.platform === 'instagram') {
     return doc.accessExpiresAt - nowMs < 15 * day && nowMs - doc.lastRefreshAt > day && doc.accessExpiresAt > nowMs;
   }

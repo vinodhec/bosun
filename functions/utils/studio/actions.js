@@ -169,7 +169,7 @@ export const ACTIONS = {
     features: ['publish'], manage: true,
     async run(c, d, { db, key, now }) {
       const platform = String(d.platform ?? '');
-      if (!PLATFORMS.includes(platform)) throw bad('platform must be x, instagram or youtube.', 'platform');
+      if (!PLATFORMS.includes(platform)) throw bad('platform must be x, instagram, youtube or facebook.', 'platform');
       const clientId = String(d.clientId ?? '').trim();
       const clientSecret = String(d.clientSecret ?? '').trim();
       if (!clientId || clientId.length > 300) throw bad('Client ID is required.', 'clientId');
@@ -183,7 +183,7 @@ export const ACTIONS = {
     features: ['publish'], manage: true,
     async run(c, d, { db, key, env, now }) {
       const platform = String(d.platform ?? '');
-      if (!PLATFORMS.includes(platform)) throw bad('platform must be x, instagram or youtube.', 'platform');
+      if (!PLATFORMS.includes(platform)) throw bad('platform must be x, instagram, youtube or facebook.', 'platform');
       try {
         // Always the caller's own org: the org comes from memberContext, never from the request.
         const url = await authorizeUrlFor({ db, key: key(), env, nowMs: now() }, c.orgId, platform);

@@ -194,6 +194,7 @@ export { blogIntelligence, blogClassifyNow } from './handlers/blogIntelligence.j
 // idempotent per lead — the platform calls it ONCE when the lead is created.
 export { leadBriefNow } from './handlers/leadBrief.js';
 export { marketingAgent } from './handlers/marketingAgent.js';
+export { marketingAdsWatch } from './handlers/marketingAds.js';
 
 // Marketing autopilot (phase 1): IST 08:30 / 13:00 / 18:00 — reads the customer's Work board, plans
 // person tasks with one model call, chases late items in code, logs a run record. Per org

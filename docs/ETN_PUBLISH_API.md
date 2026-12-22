@@ -279,7 +279,7 @@ back on resumes them within a minute. Caveat: a YouTube video already uploaded a
 `rate_limit_per_minute`, else the org's, else env `PUBLISH_RATE_LIMIT_PER_MINUTE`, else 60.
 
 **Connecting the accounts.** Each platform returns to the registered redirect URIs
-`https://practicethedeal.com/oauth/{x,youtube,instagram}/callback` (register them in the org's own
+`https://practicethedeal.com/oauth/{x,youtube,instagram,facebook}/callback` (register them in the org's own
 apps). Tokens are stored encrypted in `publishTokens/{orgId}__{platform}`. Access tokens refresh on
 use; a daily job refreshes Instagram's 60-day token when under 15 days remain and touches X/Google
 weekly. If a refresh is refused (password change, revoked access), the org shows "needs reconnect".
