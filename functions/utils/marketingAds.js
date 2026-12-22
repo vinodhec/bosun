@@ -27,7 +27,19 @@
  *
  * State the rules need (server only): marketing_ads_state/{orgId}
  *   { adsets: { [id]: { campaignId, dailyBudgetPaise, active, history: [{ at, paise }] } },
- *     totalHistory: [{ at, paise }], updatedAt }
+ *     totalHistory: [{ at, paise }],
+ *     account: { timezone, currency, status, checkedAt },      written by every readAccount
+ *     watchPause: { reason, date, atMs, adSetIds, budgetsPaise, resumable, lastTryDate,
+ *                   resumedDate, statusCode, statusText },     written by the watch (see watchOrg)
+ *     updatedAt }
+ *
+ * Time zone: Meta reports insights in the ad account's time zone ("We report ad insights data in
+ * the ad account's timezone", developers.facebook.com/documentation/ads-commerce/marketing-api/
+ * insights/best-practices). The ledger and the budget rules use the IST day, so `today` from Meta
+ * only matches when the account is set to Asia/Kolkata. Every live write except a pause refuses
+ * with WRONG_TIMEZONE when the account's timezone_name is anything else (or unknown). The time
+ * zone is read at most once a day per org (cached in `account`); the watch and the connection
+ * check read it fresh. Dry mode does not check it.
  *
  * The token: a system-user token (customer's business portfolio, or Bosun's with partner access),
  * stored encrypted at orgSecrets/{orgId}.marketingConnections.metaAds with PUBLISH_TOKEN_KEY.
@@ -46,6 +58,11 @@ export const ADS_SPEND = 'marketing_ads_spend';
 export const WEEKLY_RISE = 0.3;
 export const WEEK_MS = 7 * 24 * 3600 * 1000;
 const HISTORY_KEEP_MS = 10 * 24 * 3600 * 1000;
+/** The only ad account time zone the live rules accept (the IST day is the ledger's day). */
+export const ADS_TIMEZONE = 'Asia/Kolkata';
+const TZ_FRESH_MS = 24 * 3600 * 1000;
+/** Watch pause reasons. Only OVER_ALLOWANCE is ever turned back on by the watch. */
+export const PAUSE_OVER_ALLOWANCE = 'over_daily_allowance';
 /** Action types counted as a lead in insights. UNCONFIRMED names: check against a live response. */
 export const LEAD_ACTIONS = ['lead', 'onsite_conversion.lead_grouped', 'leadgen_grouped'];
 /** account_status values (Ad Account reference). */
@@ -132,6 +149,31 @@ export async function readActiveBudgets(db, orgId) {
   return { totalPaise: activeBudgetTotal(state), adsets };
 }
 
+/** Paise as plain rupees for status text: 150000 -> "1500", 150050 -> "1500.50". */
+export const rupees = (p) => { const n = Number(p) || 0; return n % 100 ? (n / 100).toFixed(2) : String(n / 100); };
+
+/** Why an account time zone blocks live ads, or null when it is fine. */
+export function timezoneProblem(tz) {
+  if (tz === ADS_TIMEZONE) return null;
+  return `the ad account's time zone is ${tz || 'unknown'}; live ads need ${ADS_TIMEZONE}, so that Meta's "today" is the IST day the budget rules use`;
+}
+
+/**
+ * The watch's pause record and status line, for the autopilot and the connection status (read only).
+ * @returns {Promise<null | { paused, reason, date, resumable, statusCode, statusText }>}
+ */
+export async function readAdsPauseStatus(db, orgId) {
+  const s = await db.collection(ADS_STATE).doc(orgId).get();
+  const doc = s.exists ? s.data() : {};
+  const w = doc.watchPause;
+  if (!w || !w.reason) return null;
+  // Still paused while not resumed and nothing has been turned on since (by a person or the autopilot).
+  return {
+    paused: !w.resumedDate && activeBudgetTotal(doc) === 0, reason: w.reason, date: w.date || null, resumable: !!w.resumable,
+    statusCode: w.statusCode || null, statusText: w.statusText || null,
+  };
+}
+
 // ── client ────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -172,7 +214,10 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
     return s.exists ? s.data() : { adsets: {}, totalHistory: [] };
   }
   async function writeState(orgId, state) {
-    await db.collection(ADS_STATE).doc(orgId).set({ ...state, updatedAt: now() });
+    // readAccount may have stored a newer time zone reading since `state` was read: keep the newer one.
+    const cur = (await db.collection(ADS_STATE).doc(orgId).get()).data();
+    const account = Number(cur?.account?.checkedAt) > Number(state.account?.checkedAt || 0) ? cur.account : state.account;
+    await db.collection(ADS_STATE).doc(orgId).set({ ...state, ...(account ? { account } : {}), updatedAt: now() });
   }
   const activeTotal = activeBudgetTotal;
 
@@ -185,6 +230,16 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
     }
     if (paise > ceiling) return refuse('OVER_CEILING', `daily budget ${paise} paise is above this organisation's ceiling of ${ceiling} paise`);
     return null;
+  }
+
+  /** Live only: refuses unless the ad account is on Asia/Kolkata. Reads the account at most once a day. */
+  async function timezoneBlock(orgId) {
+    const state = await readState(orgId);
+    const a = state.account;
+    let tz = a && Number(a.checkedAt) > now() - TZ_FRESH_MS ? a.timezone : undefined;
+    if (tz === undefined) tz = (await readAccount(orgId)).timezone;
+    const p = timezoneProblem(tz);
+    return p ? refuse('WRONG_TIMEZONE', p) : null;
   }
 
   // ── writes ──
@@ -205,6 +260,7 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
       const g = gate(c); if (g) return g;
       if (!form.name) return refuse('BAD_INPUT', 'name is required');
       if (c.mode === 'dry') return dry({ path: `${c.account}/campaigns`, form });
+      const tz = await timezoneBlock(orgId); if (tz) return tz;
       const d = await post(orgId, `${c.account}/campaigns`, form, 'Meta campaign');
       if (!d?.id) throw new PlatformError('Meta campaign: no id returned');
       return { status: 'done', result: { campaignId: String(d.id), status: 'PAUSED' } };
@@ -226,6 +282,7 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
       const g = gate(c) || overCeiling(c, dailyBudgetPaise); if (g) return g;
       if (!campaignId || !form.name || !targeting) return refuse('BAD_INPUT', 'campaignId, name and targeting are required');
       if (c.mode === 'dry') return dry({ path: `${c.account}/adsets`, form });
+      const tz = await timezoneBlock(orgId); if (tz) return tz;
       const d = await post(orgId, `${c.account}/adsets`, form, 'Meta ad set');
       if (!d?.id) throw new PlatformError('Meta ad set: no id returned');
       const id = String(d.id);
@@ -252,6 +309,7 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
       const cg = await checkGuard(contentGuard, 'contentGuard', c.mode, { orgId, opId, kind: 'ad', texts: [linkData.message, headline, description].filter(Boolean), detail: { link } });
       if (!cg.ok) return refuse('CONTENT_REFUSED', cg.reason);
       if (c.mode === 'dry') return { ...dry({ path: `${c.account}/adcreatives`, form }), reason: cg.guarded ? null : cg.reason };
+      const tz = await timezoneBlock(orgId); if (tz) return tz;
       const d = await post(orgId, `${c.account}/adcreatives`, form, 'Meta creative');
       if (!d?.id) throw new PlatformError('Meta creative: no id returned');
       return { status: 'done', result: { creativeId: String(d.id) } };
@@ -265,6 +323,7 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
       const g = gate(c); if (g) return g;
       if (!adSetId || !creativeId || !form.name) return refuse('BAD_INPUT', 'adSetId, creativeId and name are required');
       if (c.mode === 'dry') return dry({ path: `${c.account}/ads`, form });
+      const tz = await timezoneBlock(orgId); if (tz) return tz;
       const d = await post(orgId, `${c.account}/ads`, form, 'Meta ad');
       if (!d?.id) throw new PlatformError('Meta ad: no id returned');
       return { status: 'done', result: { adId: String(d.id), status: 'PAUSED' } };
@@ -294,6 +353,7 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
       if (!bg.ok) return refuse('BUDGET_REFUSED', bg.reason);
       const calls = [ad.campaign_id, adset.id, ad.id].map((id) => ({ path: String(id), form: { status: 'ACTIVE' } }));
       if (c.mode === 'dry') return { status: 'dry', reason: bg.guarded ? null : bg.reason, result: { wouldCall: calls, dailyBudgetPaise: budget } };
+      const tz = await timezoneBlock(orgId); if (tz) return tz;
       for (const x of calls) await post(orgId, x.path, x.form, 'Meta activate');
       state.adsets = { ...(state.adsets || {}), [adset.id]: { ...known, campaignId: ad.campaign_id, dailyBudgetPaise: budget, active: true, history: pushHistory(known.history, now(), budget) } };
       state.totalHistory = pushHistory(state.totalHistory, now(), activeTotal(state));
@@ -329,11 +389,63 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
         if (!bg.ok) return refuse('BUDGET_REFUSED', bg.reason);
       }
       if (c.mode === 'dry') return dry({ path: String(adSetId), form: { daily_budget: dailyBudgetPaise }, previousPaise: current });
+      const tz = await timezoneBlock(orgId); if (tz) return tz;
       await post(orgId, String(adSetId), { daily_budget: dailyBudgetPaise }, 'Meta ad set budget');
       state.adsets = { ...(state.adsets || {}), [adSetId]: { ...known, dailyBudgetPaise, history: pushHistory(history, now(), dailyBudgetPaise) } };
       if (known.active) state.totalHistory = pushHistory(state.totalHistory, now(), activeTotal(state));
       await writeState(orgId, state);
       return { status: 'done', result: { adSetId, previousPaise: current, dailyBudgetPaise } };
+    });
+  }
+
+  /**
+   * Turn paused ad sets (and their campaigns) back on as one change: the watch's next-day resume.
+   * The same checks as activate, on the total: ceiling per ad set, the 30% weekly rise, the budget
+   * guard (kind `resume`), and `maxTotalPaise` when given. Ad sets that are paused on Meta itself
+   * (a person paused them in Ads Manager) or already active are left out. Ads are not touched: the
+   * watch's pause only paused campaigns, so the ads are as they were.
+   */
+  async function resumeAdSets(orgId, { opId, adSetIds, maxTotalPaise, reason = '' } = {}) {
+    const c = await ctx(orgId);
+    const ids = [...new Set((Array.isArray(adSetIds) ? adSetIds : []).map(String))];
+    return runOp(db, { orgId, opId, kind: 'ads.resume', mode: c.mode, request: { adSetIds: ids, maxTotalPaise: maxTotalPaise ?? null, reason }, now, log }, async () => {
+      const g = gate(c); if (g) return g;
+      if (!ids.length) return refuse('BAD_INPUT', 'adSetIds is empty');
+      const state = await readState(orgId);
+      const take = [];
+      const skipped = [];
+      for (const id of ids) {
+        if (state.adsets?.[id]?.active) { skipped.push({ id, why: 'already active' }); continue; }
+        const live = await get(orgId, id, { fields: 'id,status,daily_budget,campaign_id' }, 'Meta ad set');
+        if (live.status !== 'ACTIVE') { skipped.push({ id, why: `ad set is ${String(live.status || 'unknown').toLowerCase()} on Meta` }); continue; }
+        const budget = Number(live.daily_budget) || 0;
+        const ceil = overCeiling(c, budget); if (ceil) return ceil;
+        take.push({ id, campaignId: String(live.campaign_id || state.adsets?.[id]?.campaignId || ''), budget });
+      }
+      const plannedPaise = take.reduce((s, x) => s + x.budget, 0);
+      if (!take.length) return { status: 'refused', code: 'NOTHING_TO_RESUME', reason: 'no ad set left to turn back on', result: { plannedPaise, skipped } };
+      const total = activeTotal(state);
+      const newTotal = total + plannedPaise;
+      const out = (code, why) => ({ status: 'refused', code, reason: why, result: { plannedPaise, newTotalPaise: newTotal, skipped } });
+      if (Number.isFinite(maxTotalPaise) && newTotal > maxTotalPaise) {
+        return out('OVER_ALLOWANCE', `the planned daily total would be ${newTotal} paise; today's ad allowance is ${maxTotalPaise} paise`);
+      }
+      const maxTotal = maxAllowedByWeeklyRise(state.totalHistory, now());
+      if (maxTotal !== null && newTotal > maxTotal) return out('WEEKLY_RISE', `the daily total would be ${newTotal} paise; the most allowed this week is ${maxTotal} paise`);
+      const bg = await checkGuard(budgetGuard, 'budgetGuard', c.mode, { orgId, opId, kind: 'resume', amountPaise: plannedPaise, previousPaise: total, detail: { adSetIds: take.map((x) => x.id) } });
+      if (!bg.ok) return out('BUDGET_REFUSED', bg.reason);
+      const campaigns = [...new Set(take.map((x) => x.campaignId).filter(Boolean))];
+      const calls = [...campaigns, ...take.map((x) => x.id)].map((id) => ({ path: id, form: { status: 'ACTIVE' } }));
+      if (c.mode === 'dry') return { status: 'dry', reason: bg.guarded ? null : bg.reason, result: { wouldCall: calls, plannedPaise, skipped } };
+      const tz = await timezoneBlock(orgId); if (tz) return { ...tz, result: { plannedPaise, skipped } };
+      for (const x of calls) await post(orgId, x.path, x.form, 'Meta resume');
+      for (const x of take) {
+        const known = state.adsets?.[x.id] || { history: [] };
+        state.adsets = { ...(state.adsets || {}), [x.id]: { ...known, campaignId: x.campaignId, dailyBudgetPaise: x.budget, active: true, history: pushHistory(known.history, now(), x.budget) } };
+      }
+      state.totalHistory = pushHistory(state.totalHistory, now(), activeTotal(state));
+      await writeState(orgId, state);
+      return { status: 'done', result: { resumed: take.map((x) => x.id), campaigns, plannedPaise, totalPaise: activeTotal(state), skipped } };
     });
   }
 
@@ -350,7 +462,19 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
       for (const [k, a] of Object.entries(state.adsets || {})) {
         if ((k === String(id) || a.campaignId === String(id)) && a.active) { a.active = false; changed = true; }
       }
-      if (changed) { state.totalHistory = pushHistory(state.totalHistory, now(), activeTotal(state)); await writeState(orgId, state); }
+      if (changed) state.totalHistory = pushHistory(state.totalHistory, now(), activeTotal(state));
+      // A pause on purpose (a person or the autopilot) wins over the watch: that ad set is never
+      // turned back on by the watch's next-day resume.
+      const w = state.watchPause;
+      if (w && Array.isArray(w.adSetIds)) {
+        const hit = (sid) => sid === String(id) || state.adsets?.[sid]?.campaignId === String(id);
+        const held = w.adSetIds.filter(hit);
+        if (held.length) {
+          state.watchPause = { ...w, adSetIds: w.adSetIds.filter((sid) => !hit(sid)), heldBack: [...new Set([...(w.heldBack || []), ...held])] };
+          changed = true;
+        }
+      }
+      if (changed) await writeState(orgId, state);
       return { status: 'done', result: { paused: [String(id)] } };
     });
   }
@@ -408,12 +532,16 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
     const d = await get(orgId, c.account, { fields: 'id,name,account_status,currency,spend_cap,amount_spent,timezone_name' }, 'Meta ad account');
     const spendCapPaise = Number(d.spend_cap) || 0;
     const amountSpentPaise = Number(d.amount_spent) || 0;
-    return {
+    const out = {
       id: d.id, name: d.name || null, currency: d.currency || null, timezone: d.timezone_name || null,
       status: ACCOUNT_STATUS[d.account_status] || `unknown_${d.account_status}`,
       spendCapPaise, amountSpentPaise,
       capReached: spendCapPaise > 0 && amountSpentPaise >= spendCapPaise,
     };
+    out.timezoneProblem = timezoneProblem(out.timezone);
+    // Remember the time zone, so live writes need not read the account every time.
+    await db.collection(ADS_STATE).doc(orgId).set({ account: { timezone: out.timezone, currency: out.currency, status: out.status, checkedAt: now() } }, { merge: true });
+    return out;
   }
 
   /** Set the org's kill switch and pause everything. */
@@ -422,7 +550,7 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
     return pauseAll(orgId, { opId: `kill:${now()}`, reason });
   }
 
-  return { createCampaign, createAdSet, createCreative, createAd, activate, setDailyBudget, pauseOne, pauseAll, readInsights, readAccount, engageKillSwitch };
+  return { createCampaign, createAdSet, createCreative, createAd, activate, setDailyBudget, resumeAdSets, pauseOne, pauseAll, readInsights, readAccount, engageKillSwitch };
 }
 
 // ── the watch ─────────────────────────────────────────────────────────────────────────────────
@@ -438,10 +566,94 @@ export const storeSpend = (db) => async ({ orgId, date, spendPaise, byCampaign, 
   await db.collection(ADS_SPEND).doc(`${orgId}__${date}`).set({ orgId, date, spendPaise, byCampaign, checkedAt: atMs }, { merge: true });
 };
 
+async function readWatchPause(db, orgId) {
+  const snap = await db.collection(ADS_STATE).doc(orgId).get();
+  const doc = snap.exists ? snap.data() : {};
+  return { doc, w: doc.watchPause || null };
+}
+/** Replace the watch's pause record whole (a merge would keep fields of an older record). */
+async function writeWatchPause(db, orgId, w, nowMs) {
+  const { doc } = await readWatchPause(db, orgId);
+  await db.collection(ADS_STATE).doc(orgId).set({ ...doc, watchPause: w, updatedAt: nowMs });
+}
+
+/**
+ * Remember a pause the watch made. Only a pause that was really sent (`done`) is remembered.
+ * "Over today's allowance" keeps the ad sets that were on, so the next IST day can turn them back
+ * on; a repeat pause the same day adds to the list instead of wiping it (by then nothing is on).
+ * Any other reason replaces the record and is never turned back on by the watch.
+ */
+async function rememberPause(db, orgId, { why, date, atMs, before, pause, spendPaise, allowancePaise }) {
+  if (pause?.status !== 'done') return null;
+  const { w: prior } = await readWatchPause(db, orgId);
+  const activeNow = Object.entries(before?.adsets || {}).filter(([, a]) => a.active);
+  const budgetsNow = Object.fromEntries(activeNow.map(([id, a]) => [id, a.dailyBudgetPaise]));
+  let w;
+  if (why === PAUSE_OVER_ALLOWANCE) {
+    const carry = prior && prior.reason === PAUSE_OVER_ALLOWANCE && prior.resumable && !prior.resumedDate ? prior : null;
+    w = {
+      reason: why, date, atMs, resumable: true,
+      adSetIds: [...new Set([...(carry?.adSetIds || []), ...activeNow.map(([id]) => id)])],
+      budgetsPaise: { ...(carry?.budgetsPaise || {}), ...budgetsNow },
+      heldBack: carry?.heldBack || [], lastTryDate: carry?.lastTryDate || null, resumedDate: null,
+      statusCode: 'paused_over_allowance',
+      statusText: `ads paused on ${date}: spend Rs ${rupees(spendPaise)} passed today's allowance of Rs ${rupees(allowancePaise)}; the watch turns them back on the next IST day if they fit`,
+    };
+  } else {
+    w = {
+      reason: why, date, atMs, resumable: false, adSetIds: activeNow.map(([id]) => id), budgetsPaise: budgetsNow,
+      heldBack: [], lastTryDate: null, resumedDate: null, statusCode: `paused_${why}`,
+      statusText: `ads paused on ${date} by the watch (${why}); they stay off until a person turns them back on`,
+    };
+  }
+  await writeWatchPause(db, orgId, w, atMs);
+  return w;
+}
+
+/**
+ * Next-day resume after an "over today's allowance" pause. Runs only when the caller found nothing
+ * wrong this watch (allowance known, spend inside it, account active, spending limit not reached,
+ * time zone right, kill switch off) and the mode is live. At most one try per IST day; the try is
+ * written down before the call, so a crash can never lead to a second resume the same day.
+ */
+async function maybeResume(db, orgId, { client, date, atMs, allowancePaise, log }) {
+  const { w } = await readWatchPause(db, orgId);
+  if (!w || w.reason !== PAUSE_OVER_ALLOWANCE || !w.resumable || w.resumedDate) return null;
+  if (!(String(w.date) < date) || w.lastTryDate === date) return null;
+  const tried = { ...w, lastTryDate: date };
+  const ids = Array.isArray(w.adSetIds) ? w.adSetIds : [];
+  if (!ids.length) {
+    await writeWatchPause(db, orgId, { ...tried, resumable: false, statusCode: 'nothing_to_resume', statusText: 'ads stay paused: every ad set the watch paused was later paused on purpose' }, atMs);
+    return { resume: 'nothing_to_resume' };
+  }
+  await writeWatchPause(db, orgId, tried, atMs);
+  const r = await client.resumeAdSets(orgId, { opId: `watch-resume:${date}`, adSetIds: ids, maxTotalPaise: allowancePaise, reason: `over-allowance pause of ${w.date}` });
+  let next;
+  if (r.status === 'done') {
+    const n = r.result?.resumed?.length || 0;
+    next = { ...tried, resumedDate: date, resumedAdSetIds: r.result?.resumed || [], statusCode: 'resumed', statusText: `ads turned back on ${date}: ${n} ad set${n === 1 ? '' : 's'}, Rs ${rupees(r.result?.plannedPaise)} a day` };
+  } else if (r.code === 'OVER_ALLOWANCE' || (r.code === 'BUDGET_REFUSED' && Number(r.result?.newTotalPaise) > allowancePaise)) {
+    next = { ...tried, statusCode: 'not_fitting', statusText: `ads paused: yesterday's overspend left Rs ${rupees(allowancePaise)} a day, the planned total is Rs ${rupees(r.result?.newTotalPaise)}` };
+  } else {
+    next = { ...tried, statusCode: 'resume_refused', statusText: `ads paused: turning them back on was refused (${r.code || r.status}): ${String(r.reason || '').slice(0, 200)}` };
+  }
+  await writeWatchPause(db, orgId, next, atMs);
+  log('marketing:ads-resume', { orgId, date, status: r.status, code: r.code || null, statusCode: next.statusCode });
+  return { resume: next.statusCode, adsStatus: next.statusText, ...(r.status === 'done' ? { resumed: next.resumedAdSetIds } : {}) };
+}
+
 /**
  * One org's watch: read today's actual spend, hand it to recordActual, then pause everything when
- * the kill switch is on, the day's allowance is passed, the allowance is unknown (fails closed), or
- * the account's spending limit is reached or the account is not active.
+ * the kill switch is on, the day's allowance is passed, the allowance is unknown (fails closed),
+ * the account's spending limit is reached, the account is not active, or (live only) the ad
+ * account's time zone is not Asia/Kolkata. Every pause the watch sends is remembered in
+ * marketing_ads_state.watchPause with its reason. When nothing is wrong, an "over today's
+ * allowance" pause from an earlier IST day is turned back on if it fits (maybeResume).
+ *
+ * Meta may spend over a daily budget on a single day (developer docs: up to 25%; Meta's help
+ * centre is reported to say up to 75%, held to 7 times the daily budget over a calendar week).
+ * So a day over the allowance is expected now and then; the pause stops it, and the resume the
+ * next day goes through the same budget guard, which by then counts the overspend.
  *
  * @param {object} deps  { db, client, recordActual, dailyAllowance?({ orgId, date, atMs }) -> paise|null, now, log }
  */
@@ -452,7 +664,9 @@ export async function watchOrg(orgId, { db, client, recordActual, dailyAllowance
   const date = istDateKey(now());
   const slot = watchSlot(now());
   if (killSwitchOn(org)) {
+    const before = await readActiveBudgets(db, orgId);
     const p = await client.pauseAll(orgId, { opId: `watch:${slot}:kill`, reason: 'kill switch is on' });
+    await rememberPause(db, orgId, { why: 'kill_switch', date, atMs: now(), before, pause: p });
     return { orgId, date, action: 'paused', why: 'kill_switch', pause: p.status };
   }
   const ins = await client.readInsights(orgId, { datePreset: 'today' });
@@ -475,13 +689,20 @@ export async function watchOrg(orgId, { db, client, recordActual, dailyAllowance
 
   let why = null;
   if (allowance === null) why = 'allowance_unknown';
-  else if (ins.spendPaise > allowance) why = 'over_daily_allowance';
+  else if (ins.spendPaise > allowance) why = PAUSE_OVER_ALLOWANCE;
   else if (acct.capReached) why = 'account_spend_cap_reached';
   else if (acct.status !== 'active') why = `account_${acct.status}`;
+  else if (mode === 'live' && acct.timezoneProblem) why = 'account_timezone_not_ist';
 
-  const out = { orgId, date, spendPaise: ins.spendPaise, allowancePaise: allowance, spendCapPaise: acct.spendCapPaise, amountSpentPaise: acct.amountSpentPaise, recorded };
-  if (!why) return { ...out, action: 'none' };
+  const out = { orgId, date, spendPaise: ins.spendPaise, allowancePaise: allowance, spendCapPaise: acct.spendCapPaise, amountSpentPaise: acct.amountSpentPaise, timezone: acct.timezone, recorded };
+  if (!why) {
+    if (mode !== 'live') return { ...out, action: 'none' };
+    const r = await maybeResume(db, orgId, { client, date, atMs: now(), allowancePaise: allowance, log });
+    return { ...out, action: r?.resume === 'resumed' ? 'resumed' : 'none', ...(r || {}) };
+  }
+  const before = await readActiveBudgets(db, orgId);
   const p = await client.pauseAll(orgId, { opId: `watch:${slot}:${why}`, reason: why });
+  await rememberPause(db, orgId, { why, date, atMs: now(), before, pause: p, spendPaise: ins.spendPaise, allowancePaise: allowance });
   log('marketing:ads-paused', { orgId, why, spendPaise: ins.spendPaise, allowancePaise: allowance, mode, status: p.status });
   return { ...out, action: 'paused', why, pause: p.status };
 }

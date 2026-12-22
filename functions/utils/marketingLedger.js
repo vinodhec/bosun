@@ -18,6 +18,12 @@
  *   marketing_ledger_months/{orgId}__{yyyymm}      running totals for the IST month:
  *     { orgId, month, countedPaise, byKind: {fee,ticket,ads,offline}, byDay: { 'YYYY-MM-DD': paise }, feeAccrued }
  *   `byDay` holds non-fee spend by IST day, so "what is left for ads today" needs one read.
+ *
+ * Ad money is written to the ledger in one place only: the ads watch's daily `actual`
+ * (marketingGuards.js#makeRecordActual, opId `ads-actual:{date}`, replaced on each reading). Ad
+ * budgets are planned through the budget guard, which reads this ledger and writes nothing; nothing
+ * commits an ad budget in advance. Keep it that way: an advance `ads` entry for a day would be
+ * counted next to that day's actual, and the same money would come off the month twice.
  */
 import crypto from 'node:crypto';
 

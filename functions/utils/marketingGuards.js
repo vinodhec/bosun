@@ -33,6 +33,9 @@
  * change to the spread can never let the month through, and so the refusal names the month.
  * A lowered budget, a pause, a raise on a paused ad set (checked again when it is turned on) and a
  * change that does not raise the planned sum are always allowed. Anything else unknown is refused.
+ * `resume` (the watch turning several paused ad sets back on the next IST day) is checked like
+ * `activate`, with the sum of their budgets: so a day's overspend, which the ledger has counted by
+ * then, shrinks the new day's allowance and can keep the ads off.
  * All amounts are integer paise.
  *
  * ── Actual spend (recordActual) ───────────────────────────────────────────────────────────────
@@ -103,16 +106,21 @@ export function makeBudgetGuard(db, { now = Date.now } = {}) {
     if (kind === 'pause' || kind === 'budget_lower') return yes('lowering is always allowed');
     if (!isPaise(amountPaise)) return no('amountPaise must be a whole number of paise');
     if (kind === 'budget_raise' && isPaise(previousPaise) && amountPaise <= previousPaise) return yes('not a raise');
-    if (kind !== 'activate' && kind !== 'budget_raise') return no(`unknown budget change "${kind}"`);
-    const adSetId = detail?.adSetId ? String(detail.adSetId) : '';
-    if (!adSetId) return no('adSetId is missing, so the planned total cannot be worked out');
+    if (kind !== 'activate' && kind !== 'budget_raise' && kind !== 'resume') return no(`unknown budget change "${kind}"`);
+    // `resume` turns several ad sets back on at once (the watch's next-day resume): amountPaise is
+    // the sum of their daily budgets, detail.adSetIds the ad sets.
+    const ids = kind === 'resume'
+      ? (Array.isArray(detail?.adSetIds) ? [...new Set(detail.adSetIds.map(String).filter(Boolean))] : [])
+      : (detail?.adSetId ? [String(detail.adSetId)] : []);
+    if (!ids.length) return no(`${kind === 'resume' ? 'adSetIds are' : 'adSetId is'} missing, so the planned total cannot be worked out`);
     const org = await loadOrg(db, orgId);
     if (!org) return no('organisation not found');
 
     const active = await readActiveBudgets(db, orgId);
-    const mine = active.adsets[adSetId];
+    const mine = active.adsets[ids[0]];
     if (kind === 'budget_raise' && !mine?.active) return yes('ad set is paused; checked again when it is turned on');
-    const newTotal = active.totalPaise - (mine?.active ? mine.dailyBudgetPaise : 0) + amountPaise;
+    const alreadyOn = ids.reduce((s, id) => s + (active.adsets[id]?.active ? active.adsets[id].dailyBudgetPaise : 0), 0);
+    const newTotal = active.totalPaise - alreadyOn + amountPaise;
     if (newTotal <= active.totalPaise) return yes('planned daily total does not go up');
 
     const a = await adsAllowance(db, { org, orgId, nowMs: now() });

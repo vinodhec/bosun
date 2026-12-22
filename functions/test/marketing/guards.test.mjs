@@ -38,7 +38,7 @@ function graph(spendRef) {
     { method: 'POST', match: /\/c1$/, reply: () => json(200, { success: true }) },
     { match: `${G}/act_1234/campaigns?`, reply: () => json(200, { data: [{ id: 'c1', status: 'ACTIVE' }] }) },
     { match: `${G}/act_1234/insights?`, reply: () => json(200, { data: [{ campaign_id: 'c1', spend: spendRef.spend, impressions: '1', clicks: '0', date_start: '2026-12-22' }] }) },
-    { match: `${G}/act_1234?`, reply: () => json(200, { id: 'act_1234', account_status: 1, currency: 'INR', spend_cap: '0', amount_spent: '0' }) },
+    { match: `${G}/act_1234?`, reply: () => json(200, { id: 'act_1234', account_status: 1, currency: 'INR', spend_cap: '0', amount_spent: '0', timezone_name: 'Asia/Kolkata' }) },
     { match: `${G}/a2?`, reply: () => json(200, { id: 'a2', status: 'PAUSED', adset_id: 's2', campaign_id: 'c1' }) },
     { match: `${G}/s2?`, reply: () => json(200, { id: 's2', status: 'PAUSED', daily_budget: String(spendRef.budget || 0), campaign_id: 'c1' }) },
   ]);

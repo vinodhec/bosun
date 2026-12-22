@@ -28,7 +28,7 @@ function graph({ budget = 100000, adsetStatus = 'PAUSED', campaigns = [{ id: 'c1
     { match: `${G}/act_1234/insights?`, reply: () => json(200, { data: [
       { campaign_id: 'c1', campaign_name: 'Erode 2BHK', spend, impressions: '1000', clicks: '40', actions: [{ action_type: 'lead', value: '3' }, { action_type: 'link_click', value: '40' }], date_start: '2026-12-22' },
     ] }) },
-    { match: `${G}/act_1234?`, reply: () => json(200, { id: 'act_1234', name: 'Org ads', account_status: 1, currency: 'INR', spend_cap: '6000000', amount_spent: '100000', ...account }) },
+    { match: `${G}/act_1234?`, reply: () => json(200, { id: 'act_1234', name: 'Org ads', account_status: 1, currency: 'INR', spend_cap: '6000000', amount_spent: '100000', timezone_name: 'Asia/Kolkata', ...account }) },
   ]);
 }
 
@@ -71,14 +71,14 @@ test('everything is created PAUSED; campaign sends special categories and the bu
   const f = graph();
   const c = client(db, f);
   assert.equal((await c.createCampaign('org1', { opId: 'c', name: 'Erode leads' })).result.campaignId, 'c1');
-  const cf = form(f.calls[0]);
+  const cf = form(writes(f)[0]);
   assert.equal(cf.status, 'PAUSED'); assert.equal(cf.special_ad_categories, '[]'); assert.equal(cf.is_adset_budget_sharing_enabled, 'false');
   assert.equal(cf.access_token, 'TOKEN');
   await c.createAdSet('org1', { opId: 's', campaignId: 'c1', name: 'Erode 25km', dailyBudgetPaise: 100000, targeting: { geo_locations: { countries: ['IN'] } } });
-  assert.equal(form(f.calls[1]).status, 'PAUSED'); assert.equal(form(f.calls[1]).daily_budget, '100000');
+  assert.equal(form(writes(f)[1]).status, 'PAUSED'); assert.equal(form(writes(f)[1]).daily_budget, '100000');
   await c.createCreative('org1', { opId: 'cr', name: 'cr', message: 'Homes near Perundurai', link: 'https://example.com/p' });
   await c.createAd('org1', { opId: 'ad', adSetId: 's1', creativeId: 'cr1', name: 'ad' });
-  assert.equal(form(f.calls[3]).status, 'PAUSED');
+  assert.equal(form(writes(f)[3]).status, 'PAUSED');
   assert.ok(writes(f).every((w) => form(w).status !== 'ACTIVE'));
 });
 

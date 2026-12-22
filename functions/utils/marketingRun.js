@@ -31,6 +31,7 @@ import * as M from './marketingAgent.js';
 import { createBoardClient } from './marketingBoard.js';
 import { GOAL_SEEDS, listGoals, seedGoals, goalsNeedingSync, toBoardGoal, markGoalSynced, nextTarget } from './marketingGoals.js';
 import { ledgerPosition, istParts } from './marketingLedger.js';
+import { readAdsPauseStatus } from './marketingAds.js';
 
 export const SERVICE = 'marketing_autopilot';
 export const RUNS_COL = 'marketing_runs';
@@ -66,7 +67,11 @@ export function autopilotConfig(org) {
     allowedClaims: Array.isArray(ap.allowedClaims) ? ap.allowedClaims.map(String).filter(Boolean) : [],
     lane: ap.lane === 'deep' ? 'deep' : 'quick',
     goalSeed: GOAL_SEEDS[ap.goalSeed] ? ap.goalSeed : null,
-    capPaise: Number(cfg.capPaise) > 0 ? Number(cfg.capPaise) : MARKETING_MONTHLY_CAP_PAISE,
+    // Not a money cap. The one money cap is the ledger's (marketingLedger.js, Rs 2,000 a day all-in).
+    // This is the monthly ceiling on Bosun's own AI cost for the org (`marketing.capPaise`, shared
+    // with the marketing chat in handlers/marketingAgent.js). Under the flat plan that cost is
+    // recorded but never charged, so it only decides whether the autopilot may make a model call.
+    aiCeilingPaise: Number(cfg.capPaise) > 0 ? Number(cfg.capPaise) : MARKETING_MONTHLY_CAP_PAISE,
   };
 }
 
@@ -253,7 +258,7 @@ async function openMirrorItems(db, orgId) {
 
 // ── Think ─────────────────────────────────────────────────────────────────────────────────────
 
-export function buildThinkPrompt({ date, slotLabel, goals, numbers, openItems, planned, ledger, assignees }) {
+export function buildThinkPrompt({ date, slotLabel, goals, numbers, openItems, planned, ledger, assignees, adsStatus = null }) {
   const goalLines = goals.map((g) => {
     const t = nextTarget(g, date);
     return `- ${g.goalId} ${g.title}: ${g.measure}. Now ${g.baseline?.text ?? g.baseline?.value ?? 'unknown'}${t ? `; next target ${t.text || t.value} by ${t.by}` : ''}.`;
@@ -269,6 +274,7 @@ export function buildThinkPrompt({ date, slotLabel, goals, numbers, openItems, p
     '',
     `Today's numbers (from the platform, last 7 days): ${numbers ? JSON.stringify(numbers).slice(0, 4000) : 'not available this time'}`,
     `Budget this month (paise): cap ${ledger.monthCapPaise}, counted so far ${ledger.countedPaise}, left for ads today ${ledger.adsLeftTodayPaise}.`,
+    ...(adsStatus?.paused && adsStatus.statusText ? [`Meta ads: ${adsStatus.statusText}.`] : []),
     '',
     'Open items already on the board:',
     ...(itemLines.length ? itemLines : ['- none']),
@@ -418,6 +424,10 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     }
     const ledger = await ledgerPosition(db, { org, orgId, nowMs });
     record.ledger = ledger;
+    // The ads watch's last pause, if any (for example "ads paused: yesterday's overspend left ...").
+    let adsStatus = null;
+    try { adsStatus = await readAdsPauseStatus(db, orgId); } catch (e) { record.errors.push(`ads status: ${String(e?.message || e).slice(0, 120)}`); }
+    if (adsStatus) record.adsStatus = adsStatus;
 
     const day = state.day?.date === date ? state.day : { date, planned: { dry: {}, live: {} }, chasedOn: {} };
     day.planned = { dry: {}, live: {}, ...day.planned };
@@ -428,10 +438,10 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     const usedPaise = await readUsagePaise(db, orgId, monthKey);
     if (!goals.length) {
       record.note = 'no open goals';
-    } else if (marketingCapState(usedPaise, cfg.capPaise).state === 'stopped') {
+    } else if (marketingCapState(usedPaise, cfg.aiCeilingPaise).state === 'stopped') {
       record.note = 'monthly AI ceiling reached: no planning call this wake';
     } else {
-      const prompt = buildThinkPrompt({ date, slotLabel: SLOTS[slot], goals, numbers, openItems, planned, ledger, assignees: cfg.assignees });
+      const prompt = buildThinkPrompt({ date, slotLabel: SLOTS[slot], goals, numbers, openItems, planned, ledger, assignees: cfg.assignees, adsStatus });
       const think = deps.think || ((args) => thinkWithLanes({ ...args, lane: cfg.lane }));
       let out = { text: '', spend: M.newSpend() };
       try {

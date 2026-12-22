@@ -10,7 +10,11 @@
  * checkConnections(orgId) tests each with one harmless read:
  *   instagram       GET graph.instagram.com/me                  (publish token store)
  *   facebook_page   GET graph.facebook.com/{page-id}?fields=id,name  (publish token store)
- *   meta_ads        GET act_{id}?fields=account_status,currency,spend_cap,amount_spent
+ *   meta_ads        GET act_{id}?fields=account_status,currency,spend_cap,amount_spent,timezone_name
+ *                   The ad account must be on Asia/Kolkata for live ads (Meta reports `today` in
+ *                   the account's time zone). Otherwise meta_ads.readyForLive is false; in live
+ *                   mode the status is `error`, in dry mode it stays `connected` with the reason.
+ *                   meta_ads.adsStatus carries the ads watch's last pause line, when there is one.
  *   whatsapp        signed POST {sendUrl} { action: 'ping' } on the customer's site
  * Nothing is written to any platform. A check that throws is recorded as `error` with the reason.
  *
@@ -22,9 +26,9 @@ import * as FB from './publish/facebook.js';
 import { TOKENS, tokenDocId } from './publish/tokens.js';
 import { ORG_SECRETS } from './publish/orgs.js';
 import { signPayload } from './sourcing.js';
-import { actId, adsConfig } from './marketingAds.js';
+import { actId, adsConfig, readAdsPauseStatus } from './marketingAds.js';
 import { whatsappConfig } from './marketingWhatsapp.js';
-import { loadOrg } from './marketingOps.js';
+import { loadOrg, modeOf } from './marketingOps.js';
 
 export const CONNECTIONS = 'marketing_connections';
 export const CONNECTION_KINDS = ['instagram', 'facebook_page', 'meta_ads', 'whatsapp'];
@@ -77,7 +81,12 @@ export async function checkConnections(orgId, { db, fetch, publishTokens, adsCli
       else if (a.currency && a.currency !== 'INR') out.meta_ads = st('error', `ad account currency is ${a.currency}; budgets here are in paise (INR)`, at);
       else if (!a.spendCapPaise) out.meta_ads = st('error', 'no account spending limit is set; set one before ads go live', at);
       else if (a.capReached) out.meta_ads = st('error', 'account spending limit reached', at);
-      else out.meta_ads = st('connected', `${a.name || a.id}, limit ${a.spendCapPaise} paise, spent ${a.amountSpentPaise} paise`, at);
+      else if (a.timezoneProblem && modeOf(org, 'ads') === 'live') out.meta_ads = st('error', `not ready for live: ${a.timezoneProblem}`, at);
+      else out.meta_ads = st('connected', `${a.name || a.id}, limit ${a.spendCapPaise} paise, spent ${a.amountSpentPaise} paise${a.timezoneProblem ? `; not ready for live: ${a.timezoneProblem}` : ''}`, at);
+      out.meta_ads.readyForLive = out.meta_ads.status === 'connected' && !a.timezoneProblem;
+      out.meta_ads.timezone = a.timezone;
+      const pause = await readAdsPauseStatus(db, orgId);
+      if (pause?.statusText) out.meta_ads.adsStatus = pause;
     } catch (e) {
       out.meta_ads = st(e?.code === 'NO_TOKEN' ? 'not_connected' : 'error', short(e), at);
     }
