@@ -194,6 +194,7 @@ export { blogIntelligence, blogClassifyNow } from './handlers/blogIntelligence.j
 // idempotent per lead — the platform calls it ONCE when the lead is created.
 export { leadBriefNow } from './handlers/leadBrief.js';
 export { marketingAgent } from './handlers/marketingAgent.js';
+export { marketingAdsWatch } from './handlers/marketingAds.js';
 
 // Composed reports: weekly intelligence (Mon 03:30 IST) + monthly proof-of-value (1st 04:00 IST) —
 // deterministic aggregates from our ledgers, Flash prose, delivered to the platform's report ingest.

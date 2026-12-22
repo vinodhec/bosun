@@ -92,7 +92,7 @@ test('publish_at needs a timezone, must not be in the past; near-now means now',
 });
 
 test('required fields and bad input give field-level errors', () => {
-  const r = validatePostRequest({ targets: ['facebook'], media: [{ url: 'http://insecure', type: 'gif' }] }, NOW);
+  const r = validatePostRequest({ targets: ['tiktok'], media: [{ url: 'http://insecure', type: 'gif' }] }, NOW);
   assert.equal(r.ok, false);
   const f = fields(r);
   for (const k of ['idempotency_key', 'targets', 'media[0].url', 'media[0].type']) assert.ok(f.includes(k), k);

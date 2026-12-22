@@ -6,8 +6,8 @@
  *   organisations/{orgId}.publish = {
  *     enabled: bool,                    the per-org on/off switch (default off)
  *     rateLimitPerMinute: number|null,  default for the org's new API keys
- *     apps:     { x|instagram|youtube: { configured, clientId, updatedAt } }   non-secret
- *     accounts: { x|instagram|youtube: { connected, username, needsReconnect, updatedAt } }  mirror
+ *     apps:     { x|instagram|youtube|facebook: { configured, clientId, updatedAt } }   non-secret
+ *     accounts: { x|instagram|youtube|facebook: { connected, username, needsReconnect, updatedAt } }  mirror
  *     updatedAt
  *   }
  *   orgSecrets/{orgId}.publishApps.{platform} = { clientId, box }   box = AES-GCM({ clientSecret })

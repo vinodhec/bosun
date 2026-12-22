@@ -116,7 +116,7 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
   }
   const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
   const pill = (s) => el('span', s, 'pill ' + s);
-  const NAMES = { x: 'X', instagram: 'Instagram', youtube: 'YouTube' };
+  const NAMES = { x: 'X', instagram: 'Instagram', youtube: 'YouTube', facebook: 'Facebook Page' };
 
   async function loadOrgs() {
     const sel = $('org'); sel.textContent = '';
@@ -137,7 +137,7 @@ pre{white-space:pre-wrap;background:#f1f3f4;padding:10px;border-radius:6px;font-
       const o = await api('GET', '/api/publish/v1/admin/orgs/' + encodeURIComponent(org()));
       $('orgState').textContent = 'Publishing is ' + (o.publish_enabled ? 'ON' : 'OFF') + ' for ' + o.name + '.';
       const accounts = o.accounts;
-      for (const p of ['x', 'instagram', 'youtube']) {
+      for (const p of ['x', 'instagram', 'youtube', 'facebook']) {
         const a = accounts[p] || {};
         const tr = el('tr'); tr.appendChild(el('td', NAMES[p]));
         const st = el('td');

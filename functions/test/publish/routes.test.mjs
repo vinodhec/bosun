@@ -13,11 +13,12 @@ import { ORGS, setAppCredentials, mirrorAccount } from '../../utils/publish/orgs
 import * as X from '../../utils/publish/x.js';
 import * as YT from '../../utils/publish/youtube.js';
 import * as IG from '../../utils/publish/instagram.js';
+import * as FB from '../../utils/publish/facebook.js';
 
 const T0 = Date.parse('2026-12-15T10:00:00Z');
 const ADMIN = 'test-admin-key-not-real';
 const ENV = { PUBLISH_ADMIN_KEY: ADMIN, PUBLISH_TOKEN_KEY: crypto.randomBytes(32).toString('base64') };
-const APPS = { x: ['x-cid', 'x-sec'], youtube: ['g-cid', 'g-sec'], instagram: ['ig-cid', 'ig-sec'] };
+const APPS = { x: ['x-cid', 'x-sec'], youtube: ['g-cid', 'g-sec'], instagram: ['ig-cid', 'ig-sec'], facebook: ['fb-cid', 'fb-sec'] };
 
 /** Two orgs in bosun's organisations collection; orgA has its apps set and publishing on. */
 function ctxWith({ fetch = fakeFetch([]), connected = ['x', 'instagram', 'youtube'], env = ENV, apps = ['x', 'instagram', 'youtube'], enabled = true } = {}) {
@@ -351,6 +352,25 @@ test('YouTube and Instagram callbacks store their tokens; platform errors are sh
   assert.deepEqual(t, { accessToken: 'IG-LONG', account: { id: '1784', username: 'bosun_test' } });
   const status = (await call(ctx, { method: 'GET', path: '/api/publish/v1/admin/orgs/orgA', headers: A })).body.accounts;
   assert.equal(status.instagram.access_expires_at, new Date(T0 + 5184000 * 1000).toISOString());
+});
+
+test('Facebook Page: start asks for the Page scopes; callback stores the Page token, not the user token', async () => {
+  const G = `${FB.FB_GRAPH}/${FB.FB_VERSION}`;
+  const fetch = fakeFetch([
+    { method: 'GET', match: `${G}/oauth/access_token?client_id`, reply: () => ({ access_token: 'short' }) },
+    { method: 'GET', match: `${G}/oauth/access_token?grant_type`, reply: () => ({ access_token: 'long-user' }) },
+    { method: 'GET', match: `${G}/me/accounts`, reply: () => ({ data: [{ id: '777', name: 'Org A Homes', access_token: 'PAGE-TOKEN' }] }) },
+  ]);
+  const { ctx, tokens, ready } = ctxWith({ fetch, connected: [], apps: ['facebook'] });
+  await ready;
+  const u = await startUrl(ctx, 'facebook');
+  assert.equal(u.searchParams.get('client_id'), 'fb-cid');
+  assert.equal(u.searchParams.get('redirect_uri'), 'https://practicethedeal.com/oauth/facebook/callback');
+  assert.equal(u.searchParams.get('scope'), FB.FB_SCOPES.join(','));
+  const cb = await call(ctx, { method: 'GET', path: '/oauth/facebook/callback', query: { state: u.searchParams.get('state'), code: 'f' } });
+  assert.equal(cb.statusCode, 200);
+  assert.match(cb.body, /connected to Facebook Page as @Org A Homes/);
+  assert.deepEqual(await tokens.get('orgA', 'facebook'), { accessToken: 'PAGE-TOKEN', account: { id: '777', username: 'Org A Homes' } });
 });
 
 test('the upload screen is served with no-store and no secrets in it', async () => {
