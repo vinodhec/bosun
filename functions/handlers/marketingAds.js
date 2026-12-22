@@ -4,16 +4,19 @@
  * day's allowance is passed or unknown, or the ad account's spending limit is reached.
  * The rules live in utils/marketingAds.js (watchOrg).
  *
- * recordActual and dailyAllowance are hooks so the autopilot's ledger can plug in without this file
- * importing it: call setAdsWatchHooks({ recordActual, dailyAllowance, budgetGuard, contentGuard })
- * from the module that owns the ledger. Until then actual spend is stored in marketing_ads_spend
- * and the allowance comes from organisations/{id}.marketingConnections.ads.dailyAllowancePaise.
+ * recordActual, dailyAllowance and the two guards are hooks (setAdsWatchHooks). The scheduled
+ * function below sets the real ones from utils/marketingGuards.js: actual spend goes to
+ * marketing_ads_spend and to the ledger, and the allowance is the ledger's. runAdsWatch itself
+ * keeps using whatever hooks are set, so tests can pass fakes; with no hooks set, actual spend is
+ * only stored in marketing_ads_spend and the allowance comes from
+ * organisations/{id}.marketingConnections.ads.dailyAllowancePaise.
  */
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { getFirestore } from 'firebase-admin/firestore';
 import { PUBLISH_TOKEN_KEY } from '../utils/publish/config.js';
 import { loadKey } from '../utils/publish/crypto.js';
 import { makeAdsClient, readMetaAdsToken, storeSpend, watchOrg } from '../utils/marketingAds.js';
+import { makeMarketingGuards } from '../utils/marketingGuards.js';
 
 const REGION = 'asia-south1';
 const log = (event, data) => console.log(JSON.stringify({ event, ...data }));
@@ -47,6 +50,8 @@ export async function runAdsWatch({ db, fetch, key, now = Date.now }) {
 export const marketingAdsWatch = onSchedule(
   { region: REGION, schedule: 'every 2 hours', timeZone: 'Asia/Kolkata', timeoutSeconds: 300, secrets: [PUBLISH_TOKEN_KEY] },
   async () => {
-    await runAdsWatch({ db: getFirestore(), fetch: globalThis.fetch, key: loadKey(process.env.PUBLISH_TOKEN_KEY) });
+    const db = getFirestore();
+    setAdsWatchHooks(makeMarketingGuards(db));
+    await runAdsWatch({ db, fetch: globalThis.fetch, key: loadKey(process.env.PUBLISH_TOKEN_KEY) });
   },
 );

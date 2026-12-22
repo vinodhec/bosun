@@ -24,6 +24,7 @@ import { makeTokens } from '../utils/publish/service.js';
 import { checkConnections, connectFacebookPageToken } from '../utils/marketingConnections.js';
 import { makeAdsClient, saveMetaAdsToken, readMetaAdsToken } from '../utils/marketingAds.js';
 import { loadOrg, MODES } from '../utils/marketingOps.js';
+import { makeMarketingGuards } from '../utils/marketingGuards.js';
 
 const argv = process.argv.slice(2);
 const has = (f) => argv.includes(f);
@@ -38,6 +39,7 @@ initializeApp({ projectId: process.env.FIREBASE_PROJECT || 'bosun-76bba' });
 const db = getFirestore();
 if (!(await loadOrg(db, orgId))) die(`no organisations/${orgId}`);
 const env = process.env;
+const guards = () => { const g = makeMarketingGuards(db); return { budgetGuard: g.budgetGuard, contentGuard: g.contentGuard }; };
 const key = () => (env.PUBLISH_TOKEN_KEY ? loadKey(env.PUBLISH_TOKEN_KEY) : die('PUBLISH_TOKEN_KEY is not set'));
 
 if (has('--page-token')) {
@@ -56,10 +58,10 @@ if (has('--page-token')) {
   await db.collection('organisations').doc(orgId).set({ marketingConnections: cfg }, { merge: true });
   console.log('marketingConnections updated:', JSON.stringify(cfg));
 } else if (has('--kill')) {
-  const client = makeAdsClient({ db, fetch, getToken: (o) => readMetaAdsToken(db, key(), o) });
+  const client = makeAdsClient({ db, fetch, getToken: (o) => readMetaAdsToken(db, key(), o), ...guards() });
   console.log(JSON.stringify(await client.engageKillSwitch(orgId, { reason: val('--kill') || 'operator', by: 'script' }), null, 2));
 } else {
-  const adsClient = makeAdsClient({ db, fetch, getToken: (o) => readMetaAdsToken(db, key(), o) });
+  const adsClient = makeAdsClient({ db, fetch, getToken: (o) => readMetaAdsToken(db, key(), o), ...guards() });
   const out = await checkConnections(orgId, { db, fetch, publishTokens: makeTokens({ db, fetch, env }), adsClient });
   for (const [k, v] of Object.entries(out)) console.log(`${k.padEnd(14)} ${v.status.padEnd(14)} ${v.detail || ''}`);
 }

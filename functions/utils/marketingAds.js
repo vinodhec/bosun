@@ -116,6 +116,22 @@ export function summariseInsights(rows) {
   return out;
 }
 
+/** Sum of the daily budgets of the ad sets marked active in an ads state doc, in paise. */
+export const activeBudgetTotal = (state) => Object.values(state?.adsets || {}).filter((a) => a?.active).reduce((s, a) => s + (Number(a.dailyBudgetPaise) || 0), 0);
+
+/**
+ * The org's planned daily ad spend, read from marketing_ads_state (read only). This is what the
+ * client itself counts as "active": the ad sets it turned on and has not paused since.
+ * @returns {Promise<{ totalPaise: number, adsets: { [id]: { dailyBudgetPaise: number, active: boolean } } }>}
+ */
+export async function readActiveBudgets(db, orgId) {
+  const s = await db.collection(ADS_STATE).doc(orgId).get();
+  const state = s.exists ? s.data() : { adsets: {} };
+  const adsets = {};
+  for (const [id, a] of Object.entries(state.adsets || {})) adsets[id] = { dailyBudgetPaise: Number(a?.dailyBudgetPaise) || 0, active: !!a?.active };
+  return { totalPaise: activeBudgetTotal(state), adsets };
+}
+
 // ── client ────────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -158,7 +174,7 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
   async function writeState(orgId, state) {
     await db.collection(ADS_STATE).doc(orgId).set({ ...state, updatedAt: now() });
   }
-  const activeTotal = (state) => Object.values(state.adsets || {}).filter((a) => a.active).reduce((s, a) => s + (a.dailyBudgetPaise || 0), 0);
+  const activeTotal = activeBudgetTotal;
 
   /** Ceiling check: null when fine, else a refusal. */
   function overCeiling(c, paise) {
@@ -427,7 +443,7 @@ export const storeSpend = (db) => async ({ orgId, date, spendPaise, byCampaign, 
  * the kill switch is on, the day's allowance is passed, the allowance is unknown (fails closed), or
  * the account's spending limit is reached or the account is not active.
  *
- * @param {object} deps  { db, client, recordActual, dailyAllowance?({ orgId, date }) -> paise|null, now, log }
+ * @param {object} deps  { db, client, recordActual, dailyAllowance?({ orgId, date, atMs }) -> paise|null, now, log }
  */
 export async function watchOrg(orgId, { db, client, recordActual, dailyAllowance, now = Date.now, log = () => {} }) {
   const org = await loadOrg(db, orgId);
@@ -452,7 +468,7 @@ export async function watchOrg(orgId, { db, client, recordActual, dailyAllowance
   }
   let allowance = null;
   if (typeof dailyAllowance === 'function') {
-    try { allowance = await dailyAllowance({ orgId, date }); } catch (e) { log('marketing:ads-allowance-failed', { orgId, error: String(e?.message || e) }); }
+    try { allowance = await dailyAllowance({ orgId, date, atMs: now() }); } catch (e) { log('marketing:ads-allowance-failed', { orgId, error: String(e?.message || e) }); }
   }
   if (!Number.isFinite(allowance)) allowance = Number.isFinite(adsConfig(org).dailyAllowancePaise) ? adsConfig(org).dailyAllowancePaise : null;
   const acct = await client.readAccount(orgId);
