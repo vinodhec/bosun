@@ -17,6 +17,14 @@
  *   Write   a run record (ops sent, refused and why, cursor, cost) and a `record` entry in the
  *           decision log (listed, never injected into chat prompts).
  *
+ * A run always ends with a finished record. Every live item is reserved in the day's plan before it
+ * is sent, and each op is put on the run record as it happens, so a crash (or a killed function)
+ * leaves the next wake knowing what may be on the board. A wake that finds an older record still at
+ * `running` closes it as `failed`.
+ *
+ * Due times are settled in code too (meetableDue): work planned at 18:00, on a Sunday, or too late to
+ * finish today is due on the next working day at 18:00, and counts toward that day's limits as well.
+ *
  * Hard limits in code, never left to the model: at most 8 new person items a day per assignee,
  * at most 240 planned minutes a day per assignee, and no item may carry a new claim, price or offer
  * (checkClaims below; an allow-list per org for the few phrases that are already true).
@@ -48,8 +56,31 @@ export const MODES = ['off', 'dry', 'live'];
 export const MAX_NEW_ITEMS_PER_DAY = 8;
 export const MAX_MINUTES_PER_DAY = 240;
 export const DEFAULT_ASSIGNEES = [{ key: 'vignesh', name: 'Vignesh', uid: null }];
+export const WORK_DAY_END = '18:00'; // IST; same hour the board seed uses
+export const DUE_MARGIN_MINUTES = 60;
+const EVENING_SLOT = '1800';
+const STALE_RUN_MS = 15 * 60 * 1000; // the function itself is stopped after 9 minutes
 const BLOCKED_LIST_AFTER_MS = 24 * 3600 * 1000;
 const IST_MS = 5.5 * 3600 * 1000;
+
+// ── Safe writes ───────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A copy Firestore will always accept: undefined, functions and symbols are left out (null inside a
+ * list), a list directly inside a list and any non-plain object become text. Not for FieldValue.
+ */
+export function plain(v, inList = false) {
+  if (v === null || typeof v === 'string' || typeof v === 'boolean' || typeof v === 'number') return v;
+  if (typeof v === 'bigint') return String(v);
+  if (typeof v !== 'object') return inList ? null : undefined;
+  if (Array.isArray(v)) return inList ? JSON.stringify(plain(v)) : v.map((x) => plain(x, true));
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== null && proto !== Object.prototype) return String(v);
+  return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]).filter(([, x]) => x !== undefined));
+}
+
+/** The small part of a board response worth keeping. upsert_* answer created/changed, add_update answers added. */
+const opResult = (r) => plain({ ok: r.ok === true, status: r.status, error: r.error, itemId: r.itemId, goalId: r.goalId, created: r.created, changed: r.changed, added: r.added });
 
 // ── Config ────────────────────────────────────────────────────────────────────────────────────
 
@@ -130,11 +161,37 @@ export function istDueMs(date, hhmm) {
   return Date.UTC(y, mo - 1, d, h, mi) - IST_MS;
 }
 
+/** The working day after an IST date (Sundays skipped, as in scripts/seed-marketing-board.mjs). */
+export function nextWorkingDay(date) {
+  let ms = Date.parse(`${date}T00:00:00Z`);
+  do ms += 86400000; while (new Date(ms).getUTCDay() === 0);
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** New work is never due today at the evening check-in or on a Sunday. */
+const plansForToday = (date, slot) => slot !== EVENING_SLOT && new Date(`${date}T00:00:00Z`).getUTCDay() !== 0;
+
+/**
+ * A due time the person can meet. Today only when it is a working day, this is not the evening
+ * check-in, and the task's minutes plus a margin fit before the working day ends; then it is the
+ * planner's time, moved later if that leaves too little time and never past the end of the day.
+ * Otherwise the next working day at 18:00 IST. Returns { dueAt, today }.
+ */
+export function meetableDue({ date, slot, nowMs, minutes, dueTime }) {
+  const end = istDueMs(date, WORK_DAY_END);
+  const step = 5 * 60000;
+  const earliest = Math.ceil((nowMs + (minutes + DUE_MARGIN_MINUTES) * 60000) / step) * step;
+  if (!plansForToday(date, slot) || earliest > end) return { dueAt: istDueMs(nextWorkingDay(date), WORK_DAY_END), today: false };
+  return { dueAt: Math.min(end, Math.max(earliest, istDueMs(date, dueTime))), today: true };
+}
+
 export const externalIdFor = (orgId, goalId, slug, date) => `${orgId}:${goalId}:${slug}:${date}`;
 
 /**
  * Strict check of one model task. Returns { ok: true, task } (normalised) or { ok: false, reason }.
- * ctx: { goalIds:Set, assignees:[{key}], date, nowMs, allowedClaims, plannedIds:Set }
+ * ctx: { goalIds:Set, assignees:[{key}], date, nowMs, slot, allowedClaims, planned }
+ * `planned` is the day's plan so far; a task already in it is an update, and keeps the due time it
+ * has when the new one could not be met today.
  */
 export function validateTask(raw, ctx) {
   const bad = (reason) => ({ ok: false, reason });
@@ -155,8 +212,10 @@ export function validateTask(raw, ctx) {
   const assignee = ctx.assignees.find((a) => a.key === assigneeKey);
   if (!assignee) return bad('assignee');
   const externalId = externalIdFor(ctx.orgId, raw.goalId, raw.slug, ctx.date);
-  const dueAt = istDueMs(ctx.date, raw.dueTime);
-  if (dueAt <= ctx.nowMs && !ctx.plannedIds?.has(externalId)) return bad('due-in-past');
+  const prior = ctx.planned?.[externalId];
+  const due = meetableDue({ date: ctx.date, slot: ctx.slot, nowMs: ctx.nowMs, minutes: raw.minutes, dueTime: raw.dueTime });
+  if (due.today && !prior && istDueMs(ctx.date, raw.dueTime) <= ctx.nowMs) return bad('due-in-past');
+  const dueAt = !due.today && prior?.dueAt ? prior.dueAt : due.dueAt;
   const claims = checkClaims([raw.title, raw.why, ...raw.steps].join('\n'), ctx.allowedClaims);
   if (!claims.ok) return bad(`claim:${claims.hits.map((h) => `${h.kind}(${h.text})`).join(',')}`);
   return {
@@ -171,7 +230,8 @@ export function validateTask(raw, ctx) {
 
 /**
  * Apply the per-assignee day limits. `planned` is what earlier wakes today already planned:
- * { [externalId]: { assignee, minutes } }. A task whose externalId is already planned is an update:
+ * { [externalId]: { assignee, minutes } }, plus work planned on an earlier day that is due today or
+ * later (carriedPlan). A task whose externalId is already planned is an update:
  * it does not count as new, and its minutes replace the old figure. Returns { accepted, refused }.
  */
 export function applyDayLimits(tasks, planned = {}, { maxNew = MAX_NEW_ITEMS_PER_DAY, maxMinutes = MAX_MINUTES_PER_DAY } = {}) {
@@ -196,6 +256,11 @@ export function applyDayLimits(tasks, planned = {}, { maxNew = MAX_NEW_ITEMS_PER
     accepted.push(t);
   }
   return { accepted, refused, planned: book };
+}
+
+/** From an earlier day's plan, the entries whose work falls on `date` or later: they use up this day too. */
+export function carriedPlan(planned, date) {
+  return Object.fromEntries(Object.entries(planned || {}).filter(([, v]) => Number(v?.dueAt) > 0 && istDay(v.dueAt) >= date));
 }
 
 // ── Work already on the board ─────────────────────────────────────────────────────────────────
@@ -302,13 +367,13 @@ async function updateMirror(db, orgId, items, nowMs) {
     const prior = (await ref.get()).data() || null;
     let blockedSinceMs = null;
     if (it.status === 'blocked') blockedSinceMs = prior?.status === 'blocked' && prior.blockedSinceMs ? prior.blockedSinceMs : Number(it.updatedAtMs) || nowMs;
-    await ref.set({
+    await ref.set(plain({
       orgId, itemId: it.itemId, externalId: it.externalId || null, goalId: it.goalId || null, kind: it.kind || 'person',
       title: String(it.title || '').slice(0, 200), status: it.status || 'todo', blockedReason: it.blockedReason || null,
       assigneeName: it.assigneeName || null, assigneeUid: it.assigneeUid || null, dueAt: Number(it.dueAt) || null,
       stepsDone: (it.steps || []).filter((s) => s.done).length, stepsTotal: (it.steps || []).length,
       proofCount: (it.proof || []).length, updatedAtMs: Number(it.updatedAtMs) || 0, blockedSinceMs, mirroredAtMs: nowMs,
-    });
+    }));
   }
 }
 
@@ -319,15 +384,19 @@ async function openMirrorItems(db, orgId) {
 
 // ── Think ─────────────────────────────────────────────────────────────────────────────────────
 
-export function buildThinkPrompt({ date, slotLabel, goals, numbers, openItems, planned, ledger, assignees, adsStatus = null }) {
+export function buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees, adsStatus = null }) {
   const goalLines = goals.map((g) => {
     const t = nextTarget(g, date);
     return `- ${g.goalId} ${g.title}: ${g.measure}. Now ${g.baseline?.text ?? g.baseline?.value ?? 'unknown'}${t ? `; next target ${t.text || t.value} by ${t.by}` : ''}.`;
   });
   const itemLines = openItems.slice(0, 40).map((it) => `- id ${itemRef(it)} [${it.status}] ${it.title} (goal ${it.goalId || '?'}, ${it.assigneeName || 'unassigned'}, due ${it.dueAt ? `${istDay(it.dueAt)} ${istTime(it.dueAt)}` : 'none'}, steps ${it.stepsDone}/${it.stepsTotal})${it.blockedReason ? ` blocked: ${it.blockedReason}` : ''}`);
-  const plannedLines = Object.entries(planned).map(([id, v]) => `- ${id} (${v.assignee}, ${v.minutes} min)`);
+  const plannedLine = ([id, v]) => `- ${id} (${v.assignee}, ${v.minutes} min${v.dueAt ? `, due ${istDay(v.dueAt)} ${istTime(v.dueAt)}` : ''})`;
+  const isToday = ([id]) => id.endsWith(`:${date}`);
+  const plannedLines = Object.entries(planned).filter(isToday).map(plannedLine);
+  const carriedLines = Object.entries(planned).filter((e) => !isToday(e)).map(plannedLine);
+  const nextDay = nextWorkingDay(date);
   return [
-    `It is ${date}, the ${slotLabel} IST check-in. You are the marketing lead and you plan today's work for the people on the team.`,
+    `It is ${date}, the ${SLOTS[slot]} IST check-in. You are the marketing lead and you plan today's work for the people on the team.`,
     `People: ${assignees.map((a) => `${a.key} (${a.name})`).join(', ')}. The first one is the default. Each person has about 4 hours a day for this work in total.`,
     '',
     'Open goals:',
@@ -342,12 +411,15 @@ export function buildThinkPrompt({ date, slotLabel, goals, numbers, openItems, p
     '',
     'Already planned today by earlier check-ins (repeat a slug to update that item instead of adding a new one):',
     ...(plannedLines.length ? plannedLines : ['- none']),
+    ...(carriedLines.length ? ['', 'Planned on an earlier day and still to be done (counts toward the limits; do not repeat):', ...carriedLines] : []),
     '',
     'Rules:',
     '- Only person work that needs a body, a voice or an account owner. Each task: clear numbered steps a non-specialist can follow, how long it takes, and whether proof (a photo, a screenshot, a call log) is needed.',
     `- At most ${MAX_NEW_ITEMS_PER_DAY} items a day and ${MAX_MINUTES_PER_DAY} minutes a day per person, counting what is already planned.`,
     '- Never write a price, an amount of money, a discount, an offer, a promise or a claim such as "verified" or "guaranteed". Those need the owner, not you.',
-    '- Due times are later today, between now and 19:00 IST.',
+    !plansForToday(date, slot)
+      ? `- Anything you add at this check-in is work for the next working day and will be due ${nextDay} at ${WORK_DAY_END} IST. Write "${WORK_DAY_END}" as dueTime.`
+      : `- Due times are later today, by ${WORK_DAY_END} IST, and leave the task's minutes plus an hour from now. Work that cannot fit today is moved to ${nextDay} at ${WORK_DAY_END} IST.`,
     '- "tasks" is only for work that is NOT on the board yet. Never return a task that repeats, rewords, splits or schedules part of an open item above, blocked or not: it is dropped. Leave open items alone.',
     '- If someone needs to know something new about an open item, add one short note to it in "updates" with its exact id. Not a reminder (those go out by themselves). Usually "updates" is empty.',
     '- Prefer fewer, sharper tasks. If nothing new is worth doing, return an empty list.',
@@ -391,11 +463,11 @@ export async function recordAutopilotUsage(db, { orgId, opId, spend, monthKey })
   const usageRef = db.collection(USAGE).doc(`${orgId}__${monthKey}`);
   await db.runTransaction(async (tx) => {
     if ((await tx.get(logRef)).exists) return;
-    tx.set(logRef, {
+    tx.set(logRef, plain({
       orgId, service: SERVICE, action: 'run', idempotencyKey: opId, qty: 1, pricePaise, debitInr: 0, included: true,
       bosunKeyCostUsd: Number(spend.bosunKeyCostUsd.toFixed(6)), byokCostUsd: Number(spend.byokCostUsd.toFixed(6)),
       calls: spend.calls, createdAtMs: Date.now(),
-    });
+    }));
     tx.set(usageRef, {
       orgId, month: monthKey, calls: FieldValue.increment(1),
       bosunKeyCostUsd: FieldValue.increment(spend.bosunKeyCostUsd), byokCostUsd: FieldValue.increment(spend.byokCostUsd),
@@ -409,6 +481,46 @@ export async function recordAutopilotUsage(db, { orgId, opId, spend, monthKey })
 
 export const runOpId = (orgId, slot, date) => `${orgId}:${slot}:${date}`;
 export const runDocId = (orgId, slot, date) => `${orgId}__${date}__${slot}`;
+
+/**
+ * Close runs of this org that were claimed and never finished (function killed, or the final write
+ * failed). What they sent stays on their record. Returns their op ids.
+ */
+async function closeStaleRuns(db, orgId, { nowMs, opId }) {
+  const snap = await db.collection(RUNS_COL).where('orgId', '==', orgId).where('status', '==', 'running').get();
+  const closed = [];
+  for (const d of snap.docs) {
+    const r = d.data();
+    if (r.opId === opId || nowMs - Number(r.claimedAtMs) < STALE_RUN_MS) continue;
+    await d.ref.set({ status: 'failed', finishedAtMs: nowMs, errors: [...(r.errors || []), `run: never finished; closed by ${opId}`] }, { merge: true });
+    closed.push(r.opId);
+  }
+  return closed;
+}
+
+/** Save the finished record. If the full one is refused, save a bare one of plain text and numbers. Never throws. */
+async function finishRun(runRef, record) {
+  try {
+    await runRef.set(plain(record));
+    return;
+  } catch (e) {
+    console.error('marketingRun:record', record.opId, e?.message || e);
+    record.status = 'failed';
+    record.errors.push(`record: ${String(e?.message || e).slice(0, 200)}`);
+  }
+  try {
+    const text = (v) => String(v ?? '').slice(0, 300);
+    const ops = (list) => list.map((o) => ({ op: text(o.op), key: text(o.key || o.externalId), status: Number(o.status ?? o.result?.status) || 0, reason: text(o.reason) }));
+    await runRef.set({
+      orgId: record.orgId, opId: record.opId, slot: record.slot, date: record.date, mode: record.mode, status: 'failed', partial: true,
+      claimedAtMs: record.claimedAtMs, finishedAtMs: record.finishedAtMs, errors: record.errors.map(text),
+      opsSent: ops(record.opsSent), opsRefused: ops(record.opsRefused),
+    });
+  } catch (e) {
+    // Firestore itself is not taking writes; the next wake closes the record (closeStaleRuns).
+    console.error('marketingRun:record-bare', record.opId, e?.message || e);
+  }
+}
 
 /**
  * One wake for one org. Never throws for an org-level problem: returns a summary.
@@ -437,11 +549,17 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
   if (!claimed) return { orgId, skipped: 'already-claimed', opId };
 
   const record = {
-    orgId, opId, slot, date, mode: cfg.mode, opsSent: [], opsRefused: [], wouldSend: [], dropped: [], blocked: [],
+    orgId, opId, slot, date, mode: cfg.mode, claimedAtMs: nowMs, opsSent: [], opsRefused: [], wouldSend: [], dropped: [], blocked: [],
     errors: [], warnings: [], cursor: null, cost: { bosunKeyCostUsd: 0, byokCostUsd: 0, pricePaise: 0, debitedInr: 0 }, note: '',
   };
   let chased = 0;
   try {
+    try {
+      for (const id of await closeStaleRuns(db, orgId, { nowMs, opId })) record.warnings.push(`earlier run ${id} never finished; closed as failed`);
+    } catch (e) {
+      record.warnings.push(`stale runs: ${String(e?.message || e).slice(0, 120)}`);
+    }
+
     // Secrets and the board client.
     const secrets = deps.secrets || (await db.collection('orgSecrets').doc(orgId).get()).data() || {};
     const keys = deps.keys || {
@@ -501,8 +619,12 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     try { adsStatus = await readAdsPauseStatus(db, orgId); } catch (e) { record.errors.push(`ads status: ${String(e?.message || e).slice(0, 120)}`); }
     if (adsStatus) record.adsStatus = adsStatus;
 
-    const day = state.day?.date === date ? state.day : { date, planned: { dry: {}, live: {} }, chasedOn: {} };
-    day.planned = { dry: {}, live: {}, ...day.planned };
+    const sameDay = state.day?.date === date;
+    const day = sameDay ? state.day : { date, chasedOn: {} };
+    const before = state.day?.planned || {};
+    day.planned = sameDay ? { dry: {}, live: {}, ...before } : { dry: carriedPlan(before.dry, date), live: carriedPlan(before.live, date) };
+    // The whole doc is written, not merged: a merge would keep earlier days' entries inside `planned`.
+    const saveState = (cursorMsNow) => stateRef.set(plain({ ...state, orgId, cursorMs: cursorMsNow, day, lastRunOpId: opId, updatedAtMs: nowMs }));
     const planned = day.planned[cfg.mode] || {};
 
     // ── Think ──
@@ -516,7 +638,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     } else if (marketingCapState(usedPaise, cfg.aiCeilingPaise).state === 'stopped') {
       record.note = 'monthly AI ceiling reached: no planning call this wake';
     } else {
-      const prompt = buildThinkPrompt({ date, slotLabel: SLOTS[slot], goals, numbers, openItems, planned, ledger, assignees: cfg.assignees, adsStatus });
+      const prompt = buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees: cfg.assignees, adsStatus });
       const think = deps.think || ((args) => thinkWithLanes({ ...args, lane: cfg.lane }));
       let out = { text: '', spend: M.newSpend() };
       try {
@@ -539,10 +661,10 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     }
 
     // ── Validate and limit ──
-    const vctx = { orgId, goalIds: new Set(goals.map((g) => g.goalId)), assignees: cfg.assignees, date, nowMs, allowedClaims: cfg.allowedClaims, plannedIds: new Set(Object.keys(planned)) };
+    const vctx = { orgId, goalIds: new Set(goals.map((g) => g.goalId)), assignees: cfg.assignees, date, slot, nowMs, allowedClaims: cfg.allowedClaims, planned };
     const valid = [];
     const drop = (reason, raw) => {
-      record.dropped.push({ reason, title: String(raw?.title || raw?.text || '').slice(0, 120), goalId: raw?.goalId ?? null });
+      record.dropped.push({ reason, title: String(raw?.title || raw?.text || '').slice(0, 120), goalId: typeof raw?.goalId === 'string' ? raw.goalId.slice(0, 100) : null });
       console.warn('marketingRun:drop', orgId, reason, String(raw?.title || raw?.text || '').slice(0, 80));
     };
     for (const raw of rawTasks.slice(0, 30)) {
@@ -569,9 +691,23 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
         record.wouldSend.push({ op, ...payload });
         return { ok: true, dry: true };
       }
-      const r = await call();
-      if (r.ok) record.opsSent.push({ op, key: payload.externalId || payload.goalId || payload.updateId, result: { created: r.created, changed: r.changed, added: r.added } });
-      else record.opsRefused.push({ op, key: payload.externalId || payload.goalId || payload.updateId, reason: r.error, status: r.status });
+      const id = { op, key: payload.externalId || payload.goalId || payload.updateId, ...(payload.itemId ? { itemId: payload.itemId } : {}) };
+      let r;
+      try {
+        r = await call();
+      } catch (e) {
+        // It may or may not have reached the board: keep it on the record, then end the run as failed.
+        record.opsRefused.push({ ...id, reason: `threw: ${String(e?.message || e).slice(0, 160)}`, status: 0 });
+        throw e;
+      }
+      if (r.ok) record.opsSent.push({ ...id, result: opResult(r) });
+      else record.opsRefused.push({ ...id, reason: String(r.error || 'unknown').slice(0, 200), status: Number(r.status) || 0 });
+      // Progress, so a killed function still leaves what it sent. The final write repeats all of it.
+      try {
+        await runRef.set(plain({ opsSent: record.opsSent, opsRefused: record.opsRefused }), { merge: true });
+      } catch (e) {
+        console.error('marketingRun:progress', opId, e?.message || e);
+      }
       return r;
     };
 
@@ -587,8 +723,18 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
         externalId: t.externalId, goalId: t.goalId, title: t.title, why: t.why, unblocks: '', steps: t.steps,
         assigneeUid: t.assignee.uid, assigneeName: t.assignee.name, dueAt: t.dueAt, proofRequired: t.proofRequired,
       };
+      // Reserve first, send second: nothing can reach the board that the day's plan does not know of.
+      const prior = nextPlanned[t.externalId];
+      nextPlanned[t.externalId] = { assignee: t.assignee.key, minutes: t.minutes, dueAt: t.dueAt };
+      day.planned[cfg.mode] = nextPlanned;
+      if (live) await saveState(cursorMs);
       const r = await send('upsert_item', { ...payload, minutes: t.minutes }, () => board.upsertItem(payload));
-      if (r.ok) nextPlanned[t.externalId] = { assignee: t.assignee.key, minutes: t.minutes };
+      // Free the place only on a clear no. After a timeout or a 5xx the item may be on the board.
+      if (!r.ok && (r.local || (r.status >= 400 && r.status < 500))) {
+        if (prior) nextPlanned[t.externalId] = prior;
+        else delete nextPlanned[t.externalId];
+        await saveState(cursorMs);
+      }
     }
 
     // Notes on existing items: the day's key makes the board keep at most one a day per item.
@@ -610,7 +756,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     // ── Write it down ──
     day.planned[cfg.mode] = nextPlanned;
     day.chasedOn = chasedOn;
-    await stateRef.set({ orgId, cursorMs: record.cursor.to, day, lastRunOpId: opId, updatedAtMs: nowMs }, { merge: true });
+    await saveState(record.cursor.to);
     record.status = record.errors.length ? 'done-with-errors' : 'done';
   } catch (e) {
     record.status = e?.runStatus || 'failed';
@@ -619,11 +765,11 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
   }
 
   record.finishedAtMs = Date.now();
-  await runRef.set({ ...record, claimedAtMs: nowMs });
+  await finishRun(runRef, record);
   const planned = record.mode === 'live' ? record.opsSent.filter((o) => o.op === 'upsert_item').length : record.wouldSend.filter((o) => o.op === 'upsert_item').length;
   try {
     await M.addDecision(db, orgId, {
-      text: `Autopilot ${SLOTS[slot]} run, ${date} (${record.mode}${record.status === 'not-configured' ? ', not started' : ''}): ${planned} task(s) ${record.mode === 'live' ? 'sent' : 'would be sent'}, ${record.dropped.length} dropped, ${record.opsRefused.length} refused, ${chased} reminder(s), ${record.blocked.length} blocked over 24 h. ${record.note}${record.status === 'not-configured' ? record.errors.join('; ') : ''}`.trim(),
+      text: `Autopilot ${SLOTS[slot]} run, ${date} (${record.mode}${{ 'not-configured': ', not started', failed: ', failed' }[record.status] || ''}): ${planned} task(s) ${record.mode === 'live' ? 'sent' : 'would be sent'}, ${record.dropped.length} dropped, ${record.opsRefused.length} refused, ${chased} reminder(s), ${record.blocked.length} blocked over 24 h. ${record.note}${['not-configured', 'failed'].includes(record.status) ? record.errors.join('; ') : ''}`.trim(),
       by: 'Marketing autopilot', status: 'record',
     });
   } catch (e) {

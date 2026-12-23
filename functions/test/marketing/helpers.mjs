@@ -18,6 +18,6 @@ export function clock(start = NOW) {
 /** A db with one org. `connections` is merged into organisations/{id}.marketingConnections. */
 export async function orgDb(connections = {}, extra = {}) {
   const db = fakeDb();
-  await db.collection('organisations').doc('org1').set({ name: 'Org One', marketingConnections: connections, ...extra });
+  await db.collection('organisations').doc('org1').set(JSON.parse(JSON.stringify({ name: 'Org One', marketingConnections: connections, ...extra }))); // a field given as undefined is absent
   return db;
 }
