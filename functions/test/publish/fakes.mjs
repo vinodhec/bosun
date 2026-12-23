@@ -3,6 +3,17 @@ import { Readable, Writable } from 'node:stream';
 
 const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 
+/** Real Firestore refuses a write that holds undefined anywhere, or a list directly inside a list. */
+function assertStorable(v, path = '', inList = false) {
+  if (v === undefined) throw new Error(`Value for argument "data" is not a valid Firestore document. Cannot use "undefined" as a Firestore value (found in field "${path}").`);
+  if (Array.isArray(v)) {
+    if (inList) throw new Error(`Nested arrays are not supported (found in field "${path}").`);
+    v.forEach((x, i) => assertStorable(x, `${path}.\`${i}\``, true));
+  } else if (v && Object.getPrototypeOf(v) === Object.prototype) {
+    for (const [k, x] of Object.entries(v)) assertStorable(x, path ? `${path}.${k}` : k);
+  }
+}
+
 function setPath(obj, dotted, value) {
   const keys = dotted.split('.');
   let o = obj;
@@ -29,8 +40,9 @@ export function fakeDb() {
     const ref = {
       id, path,
       async get() { const d = docs.get(path); return { id, ref, exists: d !== undefined, data: () => clone(d) }; },
-      async set(data, opts) { docs.set(path, opts?.merge ? deepMerge(docs.get(path) || {}, data) : clone(data)); },
+      async set(data, opts) { assertStorable(data); docs.set(path, opts?.merge ? deepMerge(docs.get(path) || {}, data) : clone(data)); },
       async update(patch) {
+        assertStorable(patch);
         const d = docs.get(path);
         if (!d) throw new Error(`update on missing doc ${path}`);
         for (const [k, v] of Object.entries(patch)) setPath(d, k, v);
@@ -78,8 +90,8 @@ export function fakeDb() {
     async runTransaction(fn) {
       return fn({
         get: (ref) => ref.get(),
-        set: (ref, data, opts) => { docs.set(ref.path, opts?.merge ? deepMerge(docs.get(ref.path) || {}, data) : clone(data)); },
-        update: (ref, patch) => { const d = docs.get(ref.path); for (const [k, v] of Object.entries(patch)) setPath(d, k, v); },
+        set: (ref, data, opts) => { assertStorable(data); docs.set(ref.path, opts?.merge ? deepMerge(docs.get(ref.path) || {}, data) : clone(data)); },
+        update: (ref, patch) => { assertStorable(patch); const d = docs.get(ref.path); for (const [k, v] of Object.entries(patch)) setPath(d, k, v); },
         delete: (ref) => { docs.delete(ref.path); },
       });
     },

@@ -463,3 +463,175 @@ test('dry with the same gaps still runs and lists them as warnings', async () =>
   assert.deepEqual(rec.warnings, ['config: assignee vignesh (Vignesh) has no uid']);
   assert.equal(rec.wouldSend.filter((o) => o.op === 'upsert_item').length, 1);
 });
+
+// ── The record always gets written (first live run, 23 Dec 2026) ──
+
+const recOf = (db, slot, date = DATE) => db.raw(R.RUNS_COL, `o__${date}__${slot}`);
+const plannedOf = (db) => db.raw(R.STATE_COL, 'o').day.planned.live;
+const ID = `o:G1:expired-owner-calls:${DATE}`;
+/** Make writes to one collection throw when `when(data)` says so. */
+function breakSet(db, coll, when) {
+  const real = db.collection.bind(db);
+  db.collection = (name) => {
+    const c = real(name);
+    if (name !== coll) return c;
+    return { ...c, doc: (id) => { const ref = c.doc(id); return { ...ref, set: async (data, opts) => { if (when(data)) throw new Error('write refused'); return ref.set(data, opts); } }; } };
+  };
+}
+
+test('plain: leaves out undefined, keeps everything else storable', () => {
+  assert.deepEqual(R.plain({ a: undefined, b: { c: undefined, d: 0 }, e: [1, undefined, [2]], f: null, g: () => 1, h: new URL('https://x.test/') }),
+    { b: { d: 0 }, e: [1, null, '[2]'], f: null, h: 'https://x.test/' });
+});
+
+test('live: undefined fields in board responses do not break the record', async () => {
+  const db = setup('live');
+  const items = [{ itemId: 'late', kind: 'person', goalId: 'G4', title: 'Late', status: 'todo', dueAt: NOW - HOUR, updatedAtMs: 1 }];
+  const board = fakeBoard({ items });
+  board.upsertItem = async () => ({ ok: true, status: 200, itemId: 'ext_1', added: undefined });
+  board.addUpdate = async () => ({ ok: false, status: 404, error: undefined });
+  const r = await run(db, '0830', { board, think: thinker([task()]) });
+  assert.equal(r.status, 'done');
+  const rec = recOf(db, '0830');
+  assert.equal(rec.status, 'done');
+  assert.ok(rec.finishedAtMs);
+  assert.deepEqual(rec.opsSent.at(-1), { op: 'upsert_item', key: ID, result: { ok: true, status: 200, itemId: 'ext_1' } });
+  assert.equal(rec.opsRefused[0].reason, 'unknown');
+  assert.equal(rec.opsRefused[0].itemId, 'late');
+});
+
+test('a crash after the first item: the record is failed with the op on it, and the next wake neither repeats the work nor over-fills the day', async () => {
+  const db = setup('live');
+  const board = fakeBoard();
+  let n = 0;
+  const upsert = board.upsertItem;
+  board.upsertItem = async (p) => { n += 1; if (n === 2) throw new Error('boom'); return upsert(p); };
+  const r = await run(db, '0830', { board, think: thinker([task({ minutes: 100 }), task({ slug: 'temple-notice', title: 'Put up a notice at the temple', minutes: 100 })]) });
+  assert.equal(r.status, 'failed');
+  const rec = recOf(db, '0830');
+  assert.equal(rec.status, 'failed');
+  assert.match(rec.errors.join(), /boom/);
+  assert.deepEqual(rec.opsSent.filter((o) => o.op === 'upsert_item').map((o) => o.key), [ID]);
+  assert.match(rec.opsRefused[0].reason, /threw: boom/);
+  // Both are held in the plan: the second may have reached the board.
+  assert.deepEqual(Object.keys(plannedOf(db)), [ID, `o:G1:temple-notice:${DATE}`]);
+
+  // 13:00: the board shows the first item. A reworded repeat is dropped; new work over 240 minutes is refused.
+  const onBoard = { itemId: 'ext_1', externalId: ID, goalId: 'G1', kind: 'person', title: task().title, status: 'todo', dueAt: NOW + 9 * HOUR, updatedAtMs: NOW + 1 };
+  const board2 = fakeBoard({ items: [onBoard], asOf: NOW + HOUR });
+  await run(db, '1300', { board: board2, nowMs: NOW + 4.5 * HOUR, think: thinker([
+    task({ slug: 'call-expired-owners', title: 'Call expired plot owners today' }),
+    task({ goalId: 'G3', slug: 'chennai-photo-refresh', title: 'Take new photos of ten Chennai plots', minutes: 60 }),
+  ]) });
+  assert.equal(itemOps(board2).length, 0);
+  const rec2 = recOf(db, '1300');
+  assert.equal(rec2.dropped[0].reason, `already-on-board(todo):${ID}`);
+  assert.equal(rec2.opsRefused[0].reason, 'limit:240-minutes-a-day');
+});
+
+test('the board guard alone is not enough: work already finished, or a repeat too reworded to match, is held only by the plan', async () => {
+  const done = { itemId: 'ext_1', externalId: ID, goalId: 'G1', kind: 'person', title: task().title, status: 'done', updatedAtMs: NOW + 1 };
+  const reworded = task({ slug: 'phone-round-lapsed', title: 'Ring people with old adverts', minutes: 240 });
+  const go = async (db) => {
+    const board = fakeBoard({ items: [done] });
+    await run(db, '1300', { board, think: thinker([reworded]), nowMs: NOW + 4 * HOUR });
+    return itemOps(board).length;
+  };
+  assert.equal(await go(setup('live')), 1); // no plan saved: the guard lets it through
+  const db = setup('live');
+  breakSet(db, R.RUNS_COL, (d) => d.finishedAtMs); // the 08:30 record is lost altogether
+  await run(db, '0830', { board: fakeBoard(), think: thinker([task()]) });
+  assert.equal(await go(db), 0);
+});
+
+test('an item is never sent when its place in the plan cannot be saved', async () => {
+  const db = setup('live');
+  breakSet(db, R.STATE_COL, () => true);
+  const board = fakeBoard();
+  assert.equal((await run(db, '0830', { board, think: thinker([task()]) })).status, 'failed');
+  assert.equal(itemOps(board).length, 0);
+  assert.equal(recOf(db, '0830').status, 'failed');
+});
+
+test('a timeout keeps the place in the plan; a clear refusal frees it', async () => {
+  for (const [status, kept] of [[0, 1], [500, 1], [404, 0]]) {
+    const db = setup('live');
+    await run(db, '0830', { board: fakeBoard({ failOps: { upsert_item: { status, error: 'x' } } }), think: thinker([task()]) });
+    assert.equal(Object.keys(plannedOf(db)).length, kept, String(status));
+  }
+});
+
+test('when the full record is refused, a bare one is saved as failed with the ops sent', async () => {
+  const db = setup('live');
+  breakSet(db, R.RUNS_COL, (d) => d.finishedAtMs && !d.partial);
+  assert.equal((await run(db, '0830', { board: fakeBoard(), think: thinker([task()]) })).status, 'failed');
+  const rec = recOf(db, '0830');
+  assert.equal(rec.status, 'failed');
+  assert.match(rec.errors.join(), /record: write refused/);
+  assert.equal(rec.opsSent.at(-1).key, ID);
+});
+
+test('a record left at running is closed by the next wake, keeping its ops; a run that may still be alive is left alone', async () => {
+  const db = setup('live');
+  const runs = db.collection(R.RUNS_COL);
+  const old = { orgId: 'o', status: 'running', opsSent: [{ op: 'upsert_item', key: 'k' }] };
+  await runs.doc('o__2027-01-04__1800').set({ ...old, opId: 'o:1800:2027-01-04', claimedAtMs: NOW - 14 * HOUR });
+  await runs.doc('fresh').set({ ...old, opId: 'fresh', claimedAtMs: NOW - 60000 });
+  await runs.doc('other').set({ ...old, orgId: 'p', opId: 'other', claimedAtMs: NOW - 14 * HOUR });
+  await run(db, '0830', { board: fakeBoard(), think: thinker([]) });
+  const closed = recOf(db, '1800', '2027-01-04');
+  assert.equal(closed.status, 'failed');
+  assert.equal(closed.opsSent.length, 1);
+  assert.match(closed.errors[0], /never finished/);
+  assert.match(recOf(db, '0830').warnings.join(), /1800:2027-01-04 never finished/);
+  assert.equal(db.raw(R.RUNS_COL, 'fresh').status, 'running');
+  assert.equal(db.raw(R.RUNS_COL, 'other').status, 'running');
+});
+
+// ── Due times the person can meet ──
+
+const ist = (s) => Date.parse(`${s}:00+05:30`);
+
+test('meetableDue: 08:30, 13:00 and 18:00, Saturdays and Sundays', () => {
+  const due = (at, slot, minutes, dueTime) => new Date(R.meetableDue({ date: at.slice(0, 10), slot, nowMs: ist(at) + 25000, minutes, dueTime }).dueAt + 5.5 * HOUR).toISOString().slice(0, 16);
+  // 5 Jan 2027 is a Tuesday.
+  assert.equal(due('2027-01-05T08:30', '0830', 60, '17:30'), '2027-01-05T17:30');
+  assert.equal(due('2027-01-05T08:30', '0830', 240, '10:00'), '2027-01-05T13:35'); // too tight: 240 + 60 minutes from now
+  assert.equal(due('2027-01-05T08:30', '0830', 60, '21:00'), '2027-01-05T18:00');
+  assert.equal(due('2027-01-05T13:00', '1300', 60, '16:00'), '2027-01-05T16:00');
+  assert.equal(due('2027-01-05T13:00', '1300', 60, '13:30'), '2027-01-05T15:05');
+  assert.equal(due('2027-01-05T13:00', '1300', 240, '18:00'), '2027-01-06T18:00'); // 5 hours do not fit
+  assert.equal(due('2027-01-05T18:00', '1800', 5, '18:30'), '2027-01-06T18:00');
+  assert.equal(due('2027-01-09T18:00', '1800', 25, '18:55'), '2027-01-11T18:00'); // Saturday to Monday
+  assert.equal(due('2027-01-10T08:30', '0830', 25, '12:00'), '2027-01-11T18:00'); // Sunday
+});
+
+test('the 18:00 wake: today\'s live case (18:30 and 18:55) goes out due the next working day, and counts toward that day', async () => {
+  const db = setup('live');
+  const at = ist('2026-12-23T18:00') + 25000;
+  const board = fakeBoard({ asOf: at });
+  const think = thinker([task({ dueTime: '18:30', minutes: 100 }), task({ goalId: 'G3', slug: 'chennai-photos', title: 'Take photos of Chennai plots', dueTime: '18:00', minutes: 100 })]);
+  await run(db, '1800', { board, think, nowMs: at });
+  assert.deepEqual(itemOps(board).map((o) => o.dueAt), [ist('2026-12-24T18:00'), ist('2026-12-24T18:00')]);
+  assert.match(think.seen[0].prompt, /due 2026-12-24 at 18:00 IST/);
+
+  // Next morning 200 of the 240 minutes are taken; the day after, none.
+  const more = (o) => thinker([task({ goalId: 'G4', slug: 'layout-office-visit', title: 'Visit three layout offices', minutes: 60, ...o })]);
+  const b2 = fakeBoard();
+  const t2 = more();
+  await run(db, '0830', { board: b2, think: t2, nowMs: ist('2026-12-24T08:30') });
+  assert.equal(itemOps(b2).length, 0);
+  assert.match(t2.seen[0].prompt, /Planned on an earlier day and still to be done/);
+  const b3 = fakeBoard();
+  await run(db, '0830', { board: b3, think: more(), nowMs: ist('2026-12-25T08:30') });
+  assert.equal(itemOps(b3).length, 1);
+  assert.deepEqual(Object.keys(plannedOf(db)), ['o:G4:layout-office-visit:2026-12-25']);
+});
+
+test('an evening update of an item planned this morning keeps the due time it had', async () => {
+  const db = setup('live');
+  const board = fakeBoard();
+  await run(db, '0830', { board, think: thinker([task()]) });
+  await run(db, '1800', { board, think: thinker([task({ title: 'Call 20 expired plot owners again' })]), nowMs: NOW + 9.5 * HOUR });
+  assert.deepEqual(itemOps(board).map((o) => o.dueAt), [ist(`${DATE}T17:30`), ist(`${DATE}T17:30`)]);
+});
