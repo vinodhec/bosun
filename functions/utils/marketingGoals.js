@@ -9,7 +9,8 @@
  * boardSyncedAtMs }. `goalId` must be a board-safe id ([A-Za-z0-9_-]), since the board's goal doc id
  * is the same string.
  *
- * The seed for MaadiVeedu is plan sections 0c and 4a (founder session, 22 Dec 2026). The targets are
+ * The seed for MaadiVeedu is plan sections 0c and 4a (founder session, 22 Dec 2026). On 23 Dec 2026 the
+ * founder asked for figures with better than even odds: those are the targets, the earlier ones are the stretch. The targets are
  * hypotheses until Sagul sir says yes (plan section 0 point 4); they are data here, never code paths.
  */
 
@@ -19,7 +20,7 @@ const ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
 
 export const MAADIVEEDU_GOALS = [
   {
-    goalId: 'G0', order: 0, title: "The agent's hands",
+    goalId: 'G0', order: 0, title: 'Setup: accounts and connections',
     measure: 'Connections live (C0 to C9: board, jobs reach Vignesh, tracking, numbers, posting, ads, WhatsApp, Google)',
     unit: 'count', baseline: { value: 0, text: '0 of 10 live' }, targets: [],
   },
@@ -28,9 +29,9 @@ export const MAADIVEEDU_GOALS = [
     measure: 'Distinct owners posting their own listing in a week (not staff-sourced)',
     unit: 'per_week', baseline: { value: 11, text: '~11 a week (4 weeks to 21 Dec 2026)' },
     targets: [
-      { by: '2027-03-31', value: 30, text: '30 a week' },
-      { by: '2027-06-30', value: 50, text: '50 a week' },
-      { by: '2027-12-31', value: 80, text: '80 a week' },
+      { by: '2027-03-31', value: 20, text: '20 a week (stretch 30)' },
+      { by: '2027-06-30', value: 35, text: '35 a week (stretch 50)' },
+      { by: '2027-12-31', value: 50, text: '50 a week (stretch 80)' },
     ],
   },
   {
@@ -38,9 +39,9 @@ export const MAADIVEEDU_GOALS = [
     measure: 'Distinct genuine buyers enquiring in a week',
     unit: 'per_week', baseline: { value: 60, text: '~60 a week (4 weeks to 21 Dec 2026)' },
     targets: [
-      { by: '2027-03-31', value: 100, text: '100 a week' },
-      { by: '2027-06-30', value: 160, text: '160 a week' },
-      { by: '2027-12-31', value: 250, text: '250 a week' },
+      { by: '2027-03-31', value: 85, text: '85 a week (stretch 100)' },
+      { by: '2027-06-30', value: 120, text: '120 a week (stretch 160)' },
+      { by: '2027-12-31', value: 170, text: '170 a week (stretch 250)' },
     ],
   },
   {
@@ -58,9 +59,9 @@ export const MAADIVEEDU_GOALS = [
     measure: 'Paid revenue a month on the platform (rupees)',
     unit: 'inr_per_month', baseline: { value: 1700, text: '~Rs 1,700 a month (6-month average)' },
     targets: [
-      { by: '2027-03-31', value: 15000, text: 'Rs 15,000 a month' },
-      { by: '2027-06-30', value: 35000, text: 'Rs 35,000 a month' },
-      { by: '2027-12-31', value: 60000, text: 'Rs 60,000 a month' },
+      { by: '2027-03-31', value: 8000, text: 'Rs 8,000 a month (stretch Rs 15,000)' },
+      { by: '2027-06-30', value: 18000, text: 'Rs 18,000 a month (stretch Rs 35,000)' },
+      { by: '2027-12-31', value: 30000, text: 'Rs 30,000 a month (stretch Rs 60,000)' },
     ],
   },
 ];

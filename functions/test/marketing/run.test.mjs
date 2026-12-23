@@ -310,7 +310,7 @@ test('the think call gets the open goals and the default assignee in its prompt'
   const p = think.seen[0].prompt;
   assert.match(p, /G1 Owners posting themselves/);
   assert.match(p, /vignesh \(Vignesh\)/);
-  assert.match(p, /next target 30 a week by 2027-03-31/);
+  assert.match(p, /next target 20 a week \(stretch 30\) by 2027-03-31/);
 });
 
 test('the scheduled slot runs only orgs in dry or live mode', async () => {
