@@ -9,7 +9,9 @@
  *   Think   ONE model call through the existing lanes in marketingAgent.js (the customer's ChatGPT
  *           key when set, Fable otherwise), returning JSON person tasks. The JSON is validated
  *           strictly here; anything that fails is dropped and logged.
- *   Act     upsert_item per valid task (externalId `${orgId}:${goalId}:${slug}:${date}`). Chasing is
+ *   Act     upsert_item per valid task (externalId `${orgId}:${goalId}:${slug}:${date}`), unless the
+ *           work already has an open item on the board (duplicateOf below: dropped, never sent); a
+ *           short note (add_update) on an existing item when the plan has something new to say. Chasing is
  *           plain code: a past-due item that is not done gets one reminder a day; an item blocked
  *           for over 24 h is listed in the run record for a person.
  *   Write   a run record (ops sent, refused and why, cursor, cost) and a `record` entry in the
@@ -21,7 +23,8 @@
  *
  * Mode per org (`organisations/{id}.marketing.autopilot.mode`): 'off' (default) does nothing,
  * 'dry' does everything except board writes and stores the would-be ops on the run record, 'live'
- * sends them. Model cost is recorded in the usage collections but never debited from the wallet:
+ * sends them. A live run that cannot deliver (no board URL, no secret, an assignee without a uid)
+ * stops with status 'not-configured'; a dry run lists the same problems as `warnings`. Model cost is recorded in the usage collections but never debited from the wallet:
  * the marketing fee is flat with AI usage included.
  */
 import { FieldValue } from 'firebase-admin/firestore';
@@ -73,6 +76,14 @@ export function autopilotConfig(org) {
     // recorded but never charged, so it only decides whether the autopilot may make a model call.
     aiCeilingPaise: Number(cfg.capPaise) > 0 ? Number(cfg.capPaise) : MARKETING_MONTHLY_CAP_PAISE,
   };
+}
+
+/** What stops this org's runs from reaching the board and the right person. Empty = deliverable. */
+export function configProblems(cfg) {
+  const out = [];
+  if (!cfg.boardBaseUrl) out.push('config: boardBaseUrl missing (and no dataUrl to take it from)');
+  for (const a of cfg.assignees) if (!a.uid) out.push(`config: assignee ${a.key} (${a.name}) has no uid`);
+  return out;
 }
 
 // ── Claims checker ────────────────────────────────────────────────────────────────────────────
@@ -187,6 +198,56 @@ export function applyDayLimits(tasks, planned = {}, { maxNew = MAX_NEW_ITEMS_PER
   return { accepted, refused, planned: book };
 }
 
+// ── Work already on the board ─────────────────────────────────────────────────────────────────
+
+const isPerson = (it) => (it.kind || 'person') === 'person';
+/** How an open item is named to the model and in a note: its externalId, or the board id for one typed in by hand. */
+const itemRef = (it) => it.externalId || it.itemId;
+const slugOf = (externalId) => String(externalId || '').split(':')[2] || '';
+const normTitle = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+const FILLER = new Set(('the and for with who did not how you your our their them they this that from into while could can its '
+  + 'are was has have had one per day daily today tomorrow batch item new').split(' '));
+
+/** The telling words of a slug and title, with common endings cut so "payment" meets "pay" and "calls" meets "call". */
+function workWords(slug, title) {
+  const words = normTitle(`${String(slug || '').replace(/-/g, ' ')} ${title || ''}`).split(' ')
+    .filter((w) => w.length > 2 && !/^\d+$/.test(w) && !FILLER.has(w))
+    .map((w) => { const cut = w.replace(/(ments?|ings?|ed|s)$/, ''); return cut.length > 2 ? cut : w; });
+  return new Set(words);
+}
+
+/**
+ * The open board item (todo, doing or blocked) this task would repeat, or null. Same goal, and: the
+ * same slug under any date or seed tag, the same title, or at least 3 telling words in common that
+ * make up 60% of the shorter one (the model rewords both slug and title from day to day). The very
+ * item an earlier wake today created is an update, not a repeat, unless it is blocked.
+ */
+export function duplicateOf(task, openItems) {
+  const same = openItems.filter((it) => isPerson(it) && it.goalId === task.goalId);
+  const own = same.find((it) => it.externalId === task.externalId);
+  if (own) return own.status === 'blocked' ? own : null;
+  const mine = workWords(task.slug, task.title);
+  return same.find((it) => {
+    const slug = slugOf(it.externalId);
+    if (slug === task.slug || normTitle(it.title) === normTitle(task.title)) return true;
+    const theirs = workWords(slug, it.title);
+    const shared = [...mine].filter((w) => theirs.has(w)).length;
+    return shared >= 3 && shared / Math.min(mine.size, theirs.size) >= 0.6;
+  }) || null;
+}
+
+/** Strict check of one note on an existing item. Returns { ok: true, note } or { ok: false, reason }. */
+export function validateNote(raw, { openItems, allowedClaims }) {
+  const bad = (reason) => ({ ok: false, reason });
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('update-not-an-object');
+  const item = typeof raw.item === 'string' && raw.item ? openItems.find((it) => isPerson(it) && itemRef(it) === raw.item) : null;
+  if (!item) return bad('update-item-not-open');
+  if (typeof raw.text !== 'string' || raw.text.trim().length < 5 || raw.text.length > 500) return bad('update-text');
+  const claims = checkClaims(raw.text, allowedClaims);
+  if (!claims.ok) return bad(`claim:${claims.hits.map((h) => `${h.kind}(${h.text})`).join(',')}`);
+  return { ok: true, note: { itemId: item.itemId, externalId: item.externalId || null, text: raw.text.trim() } };
+}
+
 /** Pull the JSON object out of a model reply (tolerates a ```json fence or a line before it). */
 export function parsePlanJson(text) {
   const s = String(text || '');
@@ -207,7 +268,7 @@ const OPEN_ITEM = new Set(['todo', 'doing']);
 
 /** Items that are past due and not done, not already chased today. */
 export function itemsToChase(items, { nowMs, date, chasedOn = {} }) {
-  return items.filter((it) => (it.kind || 'person') === 'person'
+  return items.filter((it) => isPerson(it)
     && OPEN_ITEM.has(it.status)
     && Number(it.dueAt) > 0 && Number(it.dueAt) < nowMs
     && chasedOn[it.itemId] !== date);
@@ -263,7 +324,7 @@ export function buildThinkPrompt({ date, slotLabel, goals, numbers, openItems, p
     const t = nextTarget(g, date);
     return `- ${g.goalId} ${g.title}: ${g.measure}. Now ${g.baseline?.text ?? g.baseline?.value ?? 'unknown'}${t ? `; next target ${t.text || t.value} by ${t.by}` : ''}.`;
   });
-  const itemLines = openItems.slice(0, 40).map((it) => `- [${it.status}] ${it.title} (goal ${it.goalId || '?'}, ${it.assigneeName || 'unassigned'}, due ${it.dueAt ? `${istDay(it.dueAt)} ${istTime(it.dueAt)}` : 'none'}, steps ${it.stepsDone}/${it.stepsTotal})${it.blockedReason ? ` blocked: ${it.blockedReason}` : ''}`);
+  const itemLines = openItems.slice(0, 40).map((it) => `- id ${itemRef(it)} [${it.status}] ${it.title} (goal ${it.goalId || '?'}, ${it.assigneeName || 'unassigned'}, due ${it.dueAt ? `${istDay(it.dueAt)} ${istTime(it.dueAt)}` : 'none'}, steps ${it.stepsDone}/${it.stepsTotal})${it.blockedReason ? ` blocked: ${it.blockedReason}` : ''}`);
   const plannedLines = Object.entries(planned).map(([id, v]) => `- ${id} (${v.assignee}, ${v.minutes} min)`);
   return [
     `It is ${date}, the ${slotLabel} IST check-in. You are the marketing lead and you plan today's work for the people on the team.`,
@@ -276,7 +337,7 @@ export function buildThinkPrompt({ date, slotLabel, goals, numbers, openItems, p
     `Budget this month (paise): cap ${ledger.monthCapPaise}, counted so far ${ledger.countedPaise}, left for ads today ${ledger.adsLeftTodayPaise}.`,
     ...(adsStatus?.paused && adsStatus.statusText ? [`Meta ads: ${adsStatus.statusText}.`] : []),
     '',
-    'Open items already on the board:',
+    'Open items already on the board (this work is assigned and has its own due date; blocked ones are waiting on something):',
     ...(itemLines.length ? itemLines : ['- none']),
     '',
     'Already planned today by earlier check-ins (repeat a slug to update that item instead of adding a new one):',
@@ -287,10 +348,12 @@ export function buildThinkPrompt({ date, slotLabel, goals, numbers, openItems, p
     `- At most ${MAX_NEW_ITEMS_PER_DAY} items a day and ${MAX_MINUTES_PER_DAY} minutes a day per person, counting what is already planned.`,
     '- Never write a price, an amount of money, a discount, an offer, a promise or a claim such as "verified" or "guaranteed". Those need the owner, not you.',
     '- Due times are later today, between now and 19:00 IST.',
+    '- "tasks" is only for work that is NOT on the board yet. Never return a task that repeats, rewords, splits or schedules part of an open item above, blocked or not: it is dropped. Leave open items alone.',
+    '- If someone needs to know something new about an open item, add one short note to it in "updates" with its exact id. Not a reminder (those go out by themselves). Usually "updates" is empty.',
     '- Prefer fewer, sharper tasks. If nothing new is worth doing, return an empty list.',
     '',
     'Reply with ONE JSON object and nothing else:',
-    '{"tasks":[{"goalId":"G1","slug":"expired-owner-calls","title":"...","why":"...","steps":["...","..."],"dueTime":"17:30","minutes":120,"proofRequired":true,"assignee":"vignesh"}],"note":"one line on why this plan"}',
+    '{"tasks":[{"goalId":"G1","slug":"expired-owner-calls","title":"...","why":"...","steps":["...","..."],"dueTime":"17:30","minutes":120,"proofRequired":true,"assignee":"vignesh"}],"updates":[{"item":"<id of an open item>","text":"..."}],"note":"one line on why this plan"}',
     'slug: lowercase words joined by hyphens, stable for the same piece of work.',
   ].join('\n');
 }
@@ -375,8 +438,9 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
 
   const record = {
     orgId, opId, slot, date, mode: cfg.mode, opsSent: [], opsRefused: [], wouldSend: [], dropped: [], blocked: [],
-    errors: [], cursor: null, cost: { bosunKeyCostUsd: 0, byokCostUsd: 0, pricePaise: 0, debitedInr: 0 }, note: '',
+    errors: [], warnings: [], cursor: null, cost: { bosunKeyCostUsd: 0, byokCostUsd: 0, pricePaise: 0, debitedInr: 0 }, note: '',
   };
+  let chased = 0;
   try {
     // Secrets and the board client.
     const secrets = deps.secrets || (await db.collection('orgSecrets').doc(orgId).get()).data() || {};
@@ -384,14 +448,20 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
       openaiKey: secrets.marketing?.openaiKey || '', openaiModel: secrets.marketing?.openaiModel || '',
       geminiKey: secrets.marketing?.geminiKey || '', geminiModel: secrets.marketing?.geminiModel || '',
     };
+    const problems = configProblems(cfg);
     let board = deps.board || null;
-    if (!board) {
+    if (!board && cfg.boardBaseUrl) {
       try {
         board = createBoardClient({ baseUrl: cfg.boardBaseUrl, secret: secrets.sourcing?.secret, orgId });
       } catch (e) {
-        record.errors.push(`board: ${e.message}`);
+        problems.push(`board: ${e.message}`);
       }
     }
+    if (problems.length && cfg.mode === 'live') {
+      record.errors.push(...problems);
+      throw Object.assign(new Error('live run not started: it cannot deliver'), { runStatus: 'not-configured' });
+    }
+    record.warnings.push(...problems);
     const fetchNumbers = deps.fetchNumbers || null;
 
     // Goals: seed (missing only) when the org names a seed, then the open ones.
@@ -403,12 +473,14 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     const state = (await stateRef.get()).data() || {};
     const cursorMs = Number(state.cursorMs) || 0;
     record.cursor = { from: cursorMs, to: cursorMs };
+    let boardUnread = false;
     if (board) {
       const read = await board.listItemsSince(cursorMs);
       if (read.ok) {
         await updateMirror(db, orgId, read.items, nowMs);
         if (read.asOf > cursorMs) record.cursor.to = read.asOf;
       } else {
+        boardUnread = true;
         record.errors.push(`read: ${read.error}`);
       }
     }
@@ -435,9 +507,12 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
 
     // ── Think ──
     let rawTasks = [];
+    let rawNotes = [];
     const usedPaise = await readUsagePaise(db, orgId, monthKey);
     if (!goals.length) {
       record.note = 'no open goals';
+    } else if (boardUnread) {
+      record.note = 'board could not be read: no planning this wake, since new work could repeat an item already there';
     } else if (marketingCapState(usedPaise, cfg.aiCeilingPaise).state === 'stopped') {
       record.note = 'monthly AI ceiling reached: no planning call this wake';
     } else {
@@ -458,6 +533,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
         if (out.text) record.dropped.push({ reason: 'reply-not-json', sample: String(out.text).slice(0, 200) });
       } else {
         rawTasks = plan.tasks;
+        rawNotes = Array.isArray(plan.updates) ? plan.updates : [];
         record.note = String(plan.note || '').slice(0, 300);
       }
     }
@@ -465,19 +541,28 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     // ── Validate and limit ──
     const vctx = { orgId, goalIds: new Set(goals.map((g) => g.goalId)), assignees: cfg.assignees, date, nowMs, allowedClaims: cfg.allowedClaims, plannedIds: new Set(Object.keys(planned)) };
     const valid = [];
+    const drop = (reason, raw) => {
+      record.dropped.push({ reason, title: String(raw?.title || raw?.text || '').slice(0, 120), goalId: raw?.goalId ?? null });
+      console.warn('marketingRun:drop', orgId, reason, String(raw?.title || raw?.text || '').slice(0, 80));
+    };
     for (const raw of rawTasks.slice(0, 30)) {
       const v = validateTask(raw, vctx);
-      if (v.ok) valid.push(v.task);
-      else {
-        record.dropped.push({ reason: v.reason, title: String(raw?.title || '').slice(0, 120), goalId: raw?.goalId ?? null });
-        console.warn('marketingRun:drop', orgId, v.reason, String(raw?.title || '').slice(0, 80));
-      }
+      const dup = v.ok ? duplicateOf(v.task, openItems) : null;
+      if (!v.ok) drop(v.reason, raw);
+      else if (dup) drop(`already-on-board(${dup.status}):${itemRef(dup)}`, raw);
+      else valid.push(v.task);
+    }
+    const notes = new Map(); // one note an item
+    for (const raw of rawNotes.slice(0, 30)) {
+      const v = validateNote(raw, { openItems, allowedClaims: cfg.allowedClaims });
+      if (v.ok) notes.set(v.note.itemId, v.note);
+      else drop(v.reason, raw);
     }
     const limited = applyDayLimits(valid, planned);
     for (const r of limited.refused) record.opsRefused.push({ op: 'upsert_item', externalId: r.externalId, reason: r.reason });
 
     // ── Act ──
-    const live = cfg.mode === 'live' && board;
+    const live = cfg.mode === 'live';
     const nextPlanned = { ...planned };
     const send = async (op, payload, call) => {
       if (!live) {
@@ -506,11 +591,18 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
       if (r.ok) nextPlanned[t.externalId] = { assignee: t.assignee.key, minutes: t.minutes };
     }
 
+    // Notes on existing items: the day's key makes the board keep at most one a day per item.
+    for (const n of notes.values()) {
+      const payload = { itemId: n.itemId, ...(n.externalId ? { externalId: n.externalId } : {}), text: n.text, updateId: `bosun-note-${date}` };
+      await send('add_update', payload, () => board.addUpdate(payload));
+    }
+
     // Chasing: one reminder a day per past-due item; blocked over 24 h goes on the record.
     const chasedOn = { ...(day.chasedOn || {}) };
     for (const it of itemsToChase(openItems, { nowMs, date, chasedOn })) {
       const payload = { itemId: it.itemId, text: chaseText(it), updateId: `bosun-chase-${date}` };
       const r = await send('add_update', payload, () => board.addUpdate(payload));
+      if (r.ok) chased += 1;
       if (r.ok && !r.dry) chasedOn[it.itemId] = date;
     }
     record.blocked = blockedTooLong(openItems, nowMs);
@@ -521,7 +613,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     await stateRef.set({ orgId, cursorMs: record.cursor.to, day, lastRunOpId: opId, updatedAtMs: nowMs }, { merge: true });
     record.status = record.errors.length ? 'done-with-errors' : 'done';
   } catch (e) {
-    record.status = 'failed';
+    record.status = e?.runStatus || 'failed';
     record.errors.push(`run: ${String(e?.message || e).slice(0, 200)}`);
     console.error('marketingRun:err', orgId, opId, e?.message || e);
   }
@@ -529,10 +621,9 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
   record.finishedAtMs = Date.now();
   await runRef.set({ ...record, claimedAtMs: nowMs });
   const planned = record.mode === 'live' ? record.opsSent.filter((o) => o.op === 'upsert_item').length : record.wouldSend.filter((o) => o.op === 'upsert_item').length;
-  const chased = (record.mode === 'live' ? record.opsSent : record.wouldSend).filter((o) => o.op === 'add_update').length;
   try {
     await M.addDecision(db, orgId, {
-      text: `Autopilot ${SLOTS[slot]} run, ${date} (${record.mode}): ${planned} task(s) ${record.mode === 'live' ? 'sent' : 'would be sent'}, ${record.dropped.length} dropped, ${record.opsRefused.length} refused, ${chased} reminder(s), ${record.blocked.length} blocked over 24 h. ${record.note}`.trim(),
+      text: `Autopilot ${SLOTS[slot]} run, ${date} (${record.mode}${record.status === 'not-configured' ? ', not started' : ''}): ${planned} task(s) ${record.mode === 'live' ? 'sent' : 'would be sent'}, ${record.dropped.length} dropped, ${record.opsRefused.length} refused, ${chased} reminder(s), ${record.blocked.length} blocked over 24 h. ${record.note}${record.status === 'not-configured' ? record.errors.join('; ') : ''}`.trim(),
       by: 'Marketing autopilot', status: 'record',
     });
   } catch (e) {
