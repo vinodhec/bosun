@@ -321,3 +321,145 @@ test('the scheduled slot runs only orgs in dry or live mode', async () => {
   assert.deepEqual(out.map((r) => r.orgId), ['o']);
   assert.equal(out[0].status, 'done');
 });
+
+// ── Work already on the board ──
+
+// The 9 seeded items and the 5 tasks the first dry run (23 Dec 2026) re-issued, as recorded.
+const SEEDED = [
+  ['G0', 'open-board-first-tick', 'Open the Work board on your phone and tick this item'],
+  ['G0', 'meta-business-partner-pages', 'Meta Business: add Bosun as a partner and connect the Instagram account and Facebook Page'],
+  ['G0', 'meta-ad-account-limit', 'Meta ad account: payment card and a Rs 60,000 account spending limit'],
+  ['G0', 'whatsapp-business-number', 'WhatsApp Business: a new number and business verification'],
+  ['G0', 'whatsapp-templates', 'WhatsApp templates: submit the first message templates for approval'],
+  ['G1', 'expired-owner-calls', 'Call the 100 expired plot owners, 20 a day'],
+  ['G1', 'rescue-calls-half-done', 'Rescue calls: owners stuck at OTP or a half-done listing'],
+  ['G1', 'thanjavur-owner-calls', '10 calls to Thanjavur owners who posted themselves: how did you find us'],
+  ['G4', 'tried-to-pay-calls', 'Call the 62 people who tried to pay and did not'],
+].map(([goalId, slug, title]) => ({
+  itemId: `ext_${slug}`, externalId: `o:${goalId}:${slug}:seed-2026-12-22`, goalId, slug, title, kind: 'person', status: 'todo',
+  assigneeName: 'Vignesh', assigneeUid: 'uid-v', dueAt: NOW + 48 * HOUR, updatedAtMs: NOW - 10 * HOUR, steps: [],
+}));
+const REISSUED = [
+  ['G0', 'open-work-board-phone', 'Open the Work board on your phone', 'open-board-first-tick'],
+  ['G1', 'rescue-stuck-owners', 'Call owners stuck while posting', 'rescue-calls-half-done'],
+  ['G1', 'expired-owner-calls', 'Call today’s batch of expired plot owners', 'expired-owner-calls'],
+  ['G4', 'payment-attempt-calls', 'Call a batch of people who could not complete payment', 'tried-to-pay-calls'],
+  ['G0', 'connect-meta-business', 'Connect Meta Business assets', 'meta-business-partner-pages'],
+];
+const FRESH = [
+  ['G1', 'temple-notice-board', 'Put up a notice at the Kumbakonam temple office'],
+  ['G1', 'coimbatore-broker-visit', 'Visit three plot layout offices in Coimbatore'],
+  ['G3', 'chennai-photo-refresh', 'Take new photos of ten Chennai plots'],
+  ['G0', 'google-business-profile', 'Google Business Profile: claim the listing for the office'],
+];
+const itemOps = (board) => board.calls.filter((c) => c.op === 'upsert_item');
+
+test('duplicateOf: every re-issued task of the first dry run maps to its seeded item; new work and the seeds themselves do not', () => {
+  const dup = (goalId, slug, title, items = SEEDED) => R.duplicateOf({ goalId, slug, title, externalId: `o:${goalId}:${slug}:${DATE}` }, items)?.slug ?? null;
+  for (const [g, slug, title, seed] of REISSUED) assert.equal(dup(g, slug, title), seed, slug);
+  for (const [g, slug, title] of FRESH) assert.equal(dup(g, slug, title), null, slug);
+  for (const it of SEEDED) assert.equal(dup(it.goalId, it.slug, it.title, SEEDED.filter((x) => x !== it)), null, it.slug);
+  // Same title under a new slug; another goal is other work; a developer item is not person work.
+  assert.equal(dup('G1', 'phone-round', 'Call the 100 expired plot owners, 20 a day!'), 'expired-owner-calls');
+  assert.equal(dup('G2', 'expired-owner-calls', 'Call expired owners'), null);
+  assert.equal(dup('G1', 'expired-owner-calls', 'Call expired owners', [{ ...SEEDED[5], kind: 'dev' }]), null);
+});
+
+for (const mode of ['dry', 'live']) {
+  test(`${mode}: work with an open or blocked item is dropped with a reason; new work goes through`, async () => {
+    const db = setup(mode);
+    const items = SEEDED.map((it) => (it.slug === 'meta-business-partner-pages' ? { ...it, status: 'blocked', blockedReason: 'no login' } : it));
+    const board = fakeBoard({ items });
+    const tasks = [...REISSUED, FRESH[0]].map(([goalId, slug, title]) => task({ goalId, slug, title, minutes: 20 }));
+    await run(db, '0830', { board, think: thinker(tasks) });
+    const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+    const sent = mode === 'live' ? itemOps(board) : rec.wouldSend.filter((o) => o.op === 'upsert_item');
+    assert.deepEqual(sent.map((o) => o.externalId), [`o:G1:temple-notice-board:${DATE}`]);
+    assert.deepEqual(rec.dropped.map((d) => d.reason), REISSUED.map(([g, , , seed]) => `already-on-board(${seed === 'meta-business-partner-pages' ? 'blocked' : 'todo'}):o:${g}:${seed}:seed-2026-12-22`));
+  });
+}
+
+test('a finished item does not block the same work; yesterday\'s open item does; today\'s own item is updated unless blocked', async () => {
+  const at = (date, status) => ({ ...SEEDED[5], externalId: `o:G1:expired-owner-calls:${date}`, status });
+  const go = async (item) => {
+    const board = fakeBoard({ items: [item] });
+    await run(setup('live'), '0830', { board, think: thinker([task()]) });
+    return itemOps(board).map((o) => o.externalId);
+  };
+  const id = `o:G1:expired-owner-calls:${DATE}`;
+  assert.deepEqual(await go(at('2027-01-04', 'done')), [id]);
+  assert.deepEqual(await go(at('2027-01-04', 'doing')), []);
+  assert.deepEqual(await go(at(DATE, 'todo')), [id]);
+  assert.deepEqual(await go(at(DATE, 'blocked')), []);
+});
+
+test('the prompt names each open item by id; a note goes to that item only, once, and is claim-checked', async () => {
+  const db = setup('live');
+  const byHand = { itemId: 'hand1', externalId: null, goalId: 'G1', kind: 'person', title: 'Typed in by hand', status: 'todo', updatedAtMs: 1 };
+  const board = fakeBoard({ items: [...SEEDED, byHand] });
+  const ref = SEEDED[5].externalId;
+  const think = thinker(JSON.stringify({ tasks: [], updates: [
+    { item: ref, text: 'Start with the Chennai owners.' }, { item: 'hand1', text: 'The list is attached.' },
+    { item: 'o:G1:made-up:x', text: 'Hello there' }, { item: SEEDED[6].externalId, text: 'Tell them it is free' },
+  ] }));
+  await run(db, '0830', { board, think });
+  assert.ok(think.seen[0].prompt.includes(`- id ${ref} [todo] Call the 100 expired plot owners`));
+  assert.ok(think.seen[0].prompt.includes('- id hand1 [todo] Typed in by hand'));
+  const notes = board.calls.filter((c) => c.op === 'add_update');
+  assert.deepEqual(notes.map((n) => [n.itemId, n.updateId]), [['ext_expired-owner-calls', `bosun-note-${DATE}`], ['hand1', `bosun-note-${DATE}`]]);
+  assert.equal(itemOps(board).length, 0);
+  assert.deepEqual(db.raw(R.RUNS_COL, `o__${DATE}__0830`).dropped.map((d) => d.reason.split(':')[0]), ['update-item-not-open', 'claim']);
+});
+
+test('when the board cannot be read, nothing new is planned', async () => {
+  const db = setup('live');
+  const board = { ...fakeBoard(), listItemsSince: async () => ({ ok: false, status: 500, error: 'read_failed' }) };
+  const think = thinker([task()]);
+  assert.equal((await run(db, '0830', { board, think })).status, 'done-with-errors');
+  assert.equal(think.seen.length, 0);
+  assert.equal(itemOps(board).length, 0);
+  assert.match(db.raw(R.RUNS_COL, `o__${DATE}__0830`).note, /could not be read/);
+});
+
+// ── Config check ──
+
+test('configProblems: needs a board URL (own or from dataUrl) and a uid for every assignee', () => {
+  const p = (autopilot, dataUrl) => R.configProblems(R.autopilotConfig({ marketing: { dataUrl, autopilot } }));
+  const v = { key: 'vignesh', name: 'Vignesh', uid: 'u' };
+  assert.deepEqual(p({ assignees: [v], boardBaseUrl: 'https://cust.test' }), []);
+  assert.deepEqual(p({ assignees: [v] }, 'https://cust.test/api/x'), []);
+  assert.match(p({ assignees: [v] })[0], /boardBaseUrl missing/);
+  assert.deepEqual(p({}, 'https://cust.test/api/x'), ['config: assignee vignesh (Vignesh) has no uid']);
+  assert.deepEqual(p({ assignees: [v, { key: 'priya', name: 'Priya' }] }, 'https://cust.test/api/x'), ['config: assignee priya (Priya) has no uid']);
+});
+
+test('live without a uid, board URL or secret does not start: no board call, no model call, reasons on the record', async () => {
+  const cases = [
+    [{ dataUrl: 'https://cust.test/x', autopilot: { mode: 'live', goalSeed: 'maadiveedu' } }, true, /vignesh \(Vignesh\) has no uid/],
+    [{ autopilot: { mode: 'live', assignees: [{ key: 'vignesh', name: 'Vignesh', uid: 'u' }] } }, true, /boardBaseUrl missing/],
+    [{ dataUrl: 'https://cust.test/x', autopilot: { mode: 'live', assignees: [{ key: 'vignesh', name: 'Vignesh', uid: 'u' }] } }, false, /board-secret-missing/],
+  ];
+  for (const [marketing, withBoard, why] of cases) {
+    const db = setup('live', { marketing });
+    const board = fakeBoard();
+    const think = thinker([task()]);
+    const r = await run(db, '0830', { ...(withBoard ? { board } : {}), think });
+    assert.equal(r.status, 'not-configured');
+    assert.equal(board.calls.length + think.seen.length, 0);
+    const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+    assert.match(rec.errors.join('\n'), why);
+    assert.equal(rec.opsSent.length + rec.wouldSend.length, 0);
+    const log = (await db.collection('marketing_decisions').where('orgId', '==', 'o').get()).docs[0].data().text;
+    assert.match(log, /not started/);
+    assert.match(log, why);
+  }
+});
+
+test('dry with the same gaps still runs and lists them as warnings', async () => {
+  const db = setup('dry', { marketing: { dataUrl: 'https://cust.test/x', autopilot: { mode: 'dry', goalSeed: 'maadiveedu' } } });
+  const r = await run(db, '0830', { board: fakeBoard(), think: thinker([task()]) });
+  assert.equal(r.status, 'done');
+  const rec = db.raw(R.RUNS_COL, `o__${DATE}__0830`);
+  assert.deepEqual(rec.warnings, ['config: assignee vignesh (Vignesh) has no uid']);
+  assert.equal(rec.wouldSend.filter((o) => o.op === 'upsert_item').length, 1);
+});
