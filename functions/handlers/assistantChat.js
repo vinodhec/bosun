@@ -98,6 +98,14 @@ function pageListing(l) {
   return Object.keys(out).length ? out : null;
 }
 
+/** `site.features` (short lines) + `site.featuresUrl` (an http(s) link), or null when the platform sent neither. */
+function siteFeatures(site) {
+  const list = Array.isArray(site?.features) ? site.features.map((x) => String(x || '').trim().slice(0, 90)).filter(Boolean).slice(0, 8) : [];
+  const url = String(site?.featuresUrl || '').trim().slice(0, 200);
+  if (!list.length || !/^https?:\/\//i.test(url)) return null;
+  return { features: list, featuresUrl: url };
+}
+
 /** The non-secret slice of the platform's context we keep on the doc. Phone never lands here. */
 function storableContext(ctx) {
   const c = ctx && typeof ctx === 'object' ? ctx : {};
@@ -106,6 +114,9 @@ function storableContext(ctx) {
     site: {
       name: String(c.site?.name || '').slice(0, 80),
       cities: Array.isArray(c.site?.cities) ? c.site.cities.slice(0, 20).map((x) => String(x).slice(0, 40)) : [],
+      // What the site offers, in the platform's own words, and the page that lists it in full: what
+      // a "show me the features" question is answered from (never from the plans tool).
+      ...(siteFeatures(c.site) ? siteFeatures(c.site) : {}),
     },
     user: u ? { id: String(u.id).slice(0, 128), role: String(u.role || 'user').slice(0, 24), name: String(u.name || '').slice(0, 60) } : null,
     page: { path: String(c.page?.path || '').slice(0, 160), propertyId: String(c.page?.propertyId || '').slice(0, 80), ...(pageListing(c.page?.listing) ? { listing: pageListing(c.page.listing) } : {}) },
