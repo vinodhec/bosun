@@ -95,35 +95,52 @@ const wordsOf = (s) => String(s).split(' ').filter(Boolean);
 const textWeight = (s) => wordsOf(s).reduce((a, w) => a + [...w].length + 1.5, 0);
 
 /**
- * Where to cut one take into segments: each boundary goes to the pause nearest where the text
- * length predicts it, preferring longer pauses (sentence ends). Returns NS+1 times, 0 … duration.
+ * Where to cut one take into segments. All the boundaries are placed together (shortest path over the
+ * pauses, in order): each segment's length should match its share of the text, and sentence ends
+ * take the longer pauses. A boundary with no pause to take sits where the text length predicts it, so
+ * the cuts always rise and stay inside the take, however many short sentences there are.
+ * Returns NS+1 times, 0 … duration.
  */
 export function segmentCuts(x, sr, segs) {
   const dur = x.length / sr;
   if (segs.length < 2) return [0, dur];
   const vb = voiceBounds(x, sr) || { s: 0, e: dur };
-  const pauses = findPauses(envelope(x, sr));
+  const span = vb.e - vb.s;
+  const pauses = findPauses(envelope(x, sr)).filter((p) => p.s > vb.s && p.e < vb.e);
   const wts = segs.map(textWeight);
   const total = wts.reduce((a, b) => a + b, 0) || 1;
-  const cuts = [0];
+  // Speech time per unit of text once the likely sentence pauses (the longest NS-1) are taken out.
+  const gaps = pauses.map((p) => p.e - p.s).sort((a, b) => b - a).slice(0, segs.length - 1).reduce((a, b) => a + b, 0);
+  const rate = Math.max(span - gaps, span * 0.5) / total;
+  const misfit = (i, from, to) => { // segment i spoken from..to, against its share of the text
+    const want = wts[i] * rate;
+    return ((to - from - want) / (0.3 + 0.12 * want)) ** 2;
+  };
+  let layer = [{ s: vb.s, e: vb.s, mid: vb.s, cost: 0, prev: null }];
   let cum = 0;
-  const used = new Set();
   for (let i = 1; i < segs.length; i += 1) {
     cum += wts[i - 1];
-    const pred = vb.s + (cum / total) * (vb.e - vb.s);
-    const prev = cuts[cuts.length - 1];
-    let best = null;
-    pauses.forEach((p, n) => {
-      if (used.has(n)) return;
-      const mid = (p.s + p.e) / 2;
-      if (mid <= prev + 0.3 || Math.abs(mid - pred) > 3) return;
-      const score = Math.abs(mid - pred) - 0.75 * Math.min(p.e - p.s, 1);
-      if (!best || score < best.score) best = { n, mid, score };
-    });
-    if (best) { used.add(best.n); cuts.push(best.mid); } else cuts.push(Math.max(prev + 0.3, pred));
+    const pred = vb.s + (cum / total) * span;
+    const next = [];
+    for (const c of [...pauses, { s: pred, e: pred, guess: true }]) {
+      let best = null;
+      for (const q of layer) {
+        if (c.s <= q.e) continue;
+        const cost = q.cost + misfit(i - 1, q.e, c.s);
+        if (!best || cost < best.cost) best = { cost, q };
+      }
+      if (best) next.push({ s: c.s, e: c.e, mid: (c.s + c.e) / 2, prev: best.q, cost: best.cost + (c.guess ? 6 : -6 * Math.min(c.e - c.s, 1)) });
+    }
+    layer = next;
   }
-  cuts.push(dur);
-  return cuts;
+  let end = null;
+  for (const q of layer) {
+    const cost = q.cost + misfit(segs.length - 1, q.e, vb.e);
+    if (!end || cost < end.cost) end = { cost, q };
+  }
+  const cuts = [dur];
+  for (let q = end.q; q.prev; q = q.prev) cuts.unshift(q.mid);
+  return [0, ...cuts];
 }
 
 /**

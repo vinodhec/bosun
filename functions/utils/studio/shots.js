@@ -30,7 +30,7 @@ import { shotChargePaise, shotTtsCostUsd, shotRenderCostUsd, shotImageCostUsd } 
 export const SHOTS = 'shotJobs';
 export const SHOT_IDEMPOTENCY = 'shotIdempotency';
 export const LIMITS = {
-  HEADLINE: 160, HEADLINE_LINE: 40, BODY: 2000, SENTENCES: 12, IMAGES: 6, IMAGE_BYTES: 8 * 1024 * 1024,
+  HEADLINE: 160, HEADLINE_LINE: 40, BODY: 2000, SENTENCES: 40, IMAGES: 6, IMAGE_BYTES: 8 * 1024 * 1024,
   LABEL: 30, CATEGORY: 16, DATE: 30, TICKER: 300, IN_FLIGHT: 10,
 };
 export const WORKER = { vcpu: 2, gib: 4 }; // handlers/shots.js runs on this size; the render cost uses it

@@ -69,8 +69,30 @@ async function shotsGet(req, res, ctx, h, org, id) {
   return h.sendJson(res, 200, shotView(id, snap.data()));
 }
 
+// The one message that repeats free text back (publish.targets) keeps it only when it looks like a name.
+const safeMessage = (m) => String(m).replace(/^Unknown target "([\s\S]*)"\. Use/, (all, t) => (/^[\w-]{1,20}$/.test(t) ? all : 'Unknown target. Use')).slice(0, 160);
+
+/**
+ * One log line per refused POST /api/v1/shots, so a customer's 400 can be explained later. Only the
+ * org, the error code and the field messages: never the key, the headers or the article.
+ */
+function logRefusal(res, ctx) {
+  const e = res.apiError;
+  if (!e || e.status < 400 || e.status > 499) return;
+  ctx.log?.('shots:rejected', {
+    orgId: res.apiOrgId || null, status: e.status, code: e.code,
+    fields: (e.details || []).slice(0, 20).map((d) => ({ field: String(d.field).slice(0, 60), message: safeMessage(d.message) })),
+  });
+}
+
 /** h = { fail, sendJson, parseBody, authOrg, tokensFor }. Returns true when the path was one of ours. */
 export async function customerRoute(req, res, ctx, h, path, method) {
+  const handled = await route(req, res, ctx, h, path, method);
+  if (path === '/api/v1/shots') logRefusal(res, ctx);
+  return handled;
+}
+
+async function route(req, res, ctx, h, path, method) {
   const isShots = path === '/api/v1/shots' || path.startsWith('/api/v1/shots/');
   if (!isShots && path !== '/api/v1/catalogue') return false;
   if (path === '/api/v1/shots' ? method !== 'POST' : method !== 'GET') {

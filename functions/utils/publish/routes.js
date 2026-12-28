@@ -48,7 +48,10 @@ function sendJson(res, status, body) {
   res.set('Cache-Control', 'no-store');
   res.status(status).json(body);
 }
-const fail = (res, status, code, message, details) => sendJson(res, status, { error: { code, message, ...(details ? { details } : {}) } });
+const fail = (res, status, code, message, details) => {
+  res.apiError = { status, code, details }; // what was refused, for the caller's log (studio/api.js)
+  return sendJson(res, status, { error: { code, message, ...(details ? { details } : {}) } });
+};
 
 function sendHtml(res, status, html) {
   res.set('Cache-Control', 'no-store');
@@ -77,6 +80,7 @@ async function authOrg(req, res, ctx) {
     const k = await resolveApiKey(ctx.db, apiKey, ctx.now());
     const org = k && await getOrg(ctx.db, k.orgId);
     if (!org) { fail(res, 401, 'UNAUTHORIZED', 'Missing or invalid API key. Send it in the X-API-Key header.'); return null; }
+    res.apiOrgId = org.id;
     const limit = k.rateLimitPerMinute || org.publish.rateLimitPerMinute || defaultRateLimit(ctx.env);
     const rl = await takeRateLimit(ctx.db, { keyId: k.keyId, limit, nowMs: ctx.now() });
     res.set('X-RateLimit-Limit', String(rl.limit));
@@ -91,6 +95,7 @@ async function authOrg(req, res, ctx) {
   if (isAdmin(req, ctx)) {
     const org = await getOrg(ctx.db, String(req.query?.org_id || ''));
     if (!org) { fail(res, 400, 'UNKNOWN_ORG', 'Pass a valid org_id with the admin key.'); return null; }
+    res.apiOrgId = org.id;
     return { org, keyId: null };
   }
   fail(res, 401, 'UNAUTHORIZED', 'Missing or invalid API key. Send it in the X-API-Key header.');
