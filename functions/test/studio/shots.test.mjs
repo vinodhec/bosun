@@ -62,6 +62,40 @@ test('build2 port: sentences, segment cuts at the pauses, word times, 4-word chu
   assert.equal(dateLabel(T0, 'en'), '16 December 2026');
 });
 
+test('segmentCuts: 40 short sentences with one missing pause stay in step; cuts always rise inside the take', () => {
+  const secs = Array.from({ length: 41 }, (_, i) => 1 + ((i * 7) % 5) * 0.2);
+  const segs = secs.map((s) => 'x'.repeat(Math.round(s * 15 - 1.5)));
+  // sentence 5 runs straight into sentence 6: no pause to cut at there
+  const join = 5;
+  const lens = secs.flatMap((s, i) => (i === join ? [s + secs[i + 1]] : i === join + 1 ? [] : [s]));
+  const pcm = fakeTake(lens, { gap: 0.24 });
+  const x = new Float32Array(pcm.length / 2).map((_, i) => pcm.readInt16LE(i * 2) / 32768);
+  const cuts = segmentCuts(x, SR, segs);
+  assert.equal(cuts.length, 42);
+  let t = 0;
+  for (let i = 1; i < 41; i += 1) {
+    t += secs[i - 1];
+    const gap = i === join + 1 ? 0 : 0.24;
+    assert.ok(Math.abs(cuts[i] - (t + gap / 2)) < (gap ? 0.1 : 0.5), `cut ${i}: ${cuts[i]} vs ${t + gap / 2}`);
+    t += gap;
+  }
+  // far more sentences than the audio can hold (a cut-short take): still rising, never past the end
+  const short = segmentCuts(x.subarray(0, 4 * SR), SR, segs);
+  assert.equal(short.length, 42);
+  assert.equal(short.at(-1), 4);
+  for (let i = 1; i < short.length; i += 1) assert.ok(short[i] > short[i - 1]);
+});
+
+test('body limits: 14 and 40 sentences pass, 41 sentences and 2001 characters do not', () => {
+  const v = (body) => validateShotRequest({ headline: 'h', body }, { studio: STUDIO, assets: [], nowMs: T0 });
+  const n = (k) => Array.from({ length: k }, () => 'ஒரு வரி.').join(' ');
+  assert.equal(v(n(14)).shot.sentences.length, 14);
+  assert.equal(v(n(40)).shot.sentences.length, 40);
+  assert.deepEqual(v(n(41)).errors, [{ field: 'body', message: 'body has 41 sentences; at most 40.' }]);
+  assert.equal(v('அ'.repeat(2000)).ok, true);
+  assert.deepEqual(v('அ'.repeat(2001)).errors, [{ field: 'body', message: 'body is 2001 characters; at most 2000.' }]);
+});
+
 test('headline split into two balanced lines unless given', () => {
   assert.deepEqual(headlineLines('Short one'), ['Short one']);
   const l = headlineLines('Warren Buffett உயில் வெளியானது: யாருக்கு எவ்வளவு சொத்து?');
@@ -193,6 +227,25 @@ test('POST /api/v1/shots: 400 with field details, 403 FEATURE_DISABLED, 402 low 
   const r3 = await poor.call({ method: 'POST', path: '/api/v1/shots', headers: { 'X-API-Key': await poor.keyFor('orca') }, body: BODY });
   assert.equal(r3.statusCode, 402);
   assert.equal(r3.body.error.code, 'LOW_BALANCE');
+});
+
+test('a refused POST /api/v1/shots logs org, code and field messages, never the article or the key', async () => {
+  const { ctx, call, keyFor } = await routesCtx();
+  const k = await keyFor('orca');
+  const logs = [];
+  ctx.log = (event, data) => logs.push({ event, ...data });
+  const post = (body, headers = { 'X-API-Key': k }) => call({ method: 'POST', path: '/api/v1/shots', headers, body });
+  const secret = 'ரகசிய செய்தி.';
+  await post({ ...BODY, body: `${secret} `.repeat(41) });
+  assert.deepEqual(logs, [{ event: 'shots:rejected', orgId: 'orca', status: 400, code: 'VALIDATION_FAILED', fields: [{ field: 'body', message: 'body has 41 sentences; at most 40.' }] }]);
+  await post({ ...BODY, publish: { targets: [secret] } });
+  await post(BODY, {});
+  await call({ method: 'POST', path: '/api/v1/shots', headers: { 'X-Admin-Key': ADMIN }, query: { org_id: 'nope' }, body: BODY });
+  assert.deepEqual(logs.slice(1).map((l) => [l.orgId, l.status, l.code]), [['orca', 400, 'VALIDATION_FAILED'], [null, 401, 'UNAUTHORIZED'], [null, 400, 'UNKNOWN_ORG']]);
+  assert.ok(!JSON.stringify(logs).includes('ரகசிய') && !JSON.stringify(logs).includes(k));
+  logs.length = 0;
+  assert.equal((await post(BODY)).statusCode, 202);
+  assert.deepEqual(logs, []);
 });
 
 // ── worker ───────────────────────────────────────────────────────────────────────────────────
