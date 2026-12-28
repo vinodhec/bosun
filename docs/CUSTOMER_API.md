@@ -164,7 +164,7 @@ Response `202 Accepted` (a replay of the same `idempotency_key` is `200` with th
 
 ## 3. Read its status
 
-`GET /shots/{id}`. A video usually takes about a minute. Poll every 10–15 seconds.
+`GET /shots/{id}`. A video usually takes one to four minutes, longer for longer news. Poll every 10–15 seconds.
 
 ```bash
 curl -sS https://practicethedeal.com/api/v1/shots/sht_3f9a0c21d4e5b6a7 -H "X-API-Key: $BOSUN_KEY"
