@@ -635,3 +635,187 @@ test('an evening update of an item planned this morning keeps the due time it ha
   await run(db, '1800', { board, think: thinker([task({ title: 'Call 20 expired plot owners again' })]), nowMs: NOW + 9.5 * HOUR });
   assert.deepEqual(itemOps(board).map((o) => o.dueAt), [ist(`${DATE}T17:30`), ist(`${DATE}T17:30`)]);
 });
+
+// ── Escalating a block to the owner ──
+
+const OWNER = { key: 'sagul', name: 'Sagul sir', uid: 'uid-s' };
+const REASON = 'Billing & payments opened; blocked by Permissions needed on company-email access (Prepaid ₹3,964.82, no card)';
+const T0 = NOW - 78 * HOUR;
+const logLine = (at, text, uid = 'uid-v') => ({ at, by: { uid, name: 'x' }, text });
+const stuckItem = (o = {}) => ({
+  ...SEEDED[2], status: 'blocked', blockedReason: REASON, dueAt: NOW - 50 * HOUR, updatedAtMs: T0,
+  updates: [logLine(T0 - HOUR, 'Started'), logLine(T0, `Blocked: ${REASON}`)], ...o,
+});
+function setupOwner(mode = 'live', escalateTo = OWNER) {
+  const db = setup(mode);
+  db.docs.get('organisations/o').marketing.autopilot.escalateTo = escalateTo;
+  return db;
+}
+const noteOps = (board) => board.calls.filter((c) => c.op === 'add_update');
+/** One wake on `db`: `items` is what changed on the board since the last one. */
+async function wake(db, items, { slot = '0830', at = NOW, think = thinker([]), failOps } = {}) {
+  const board = fakeBoard({ items, asOf: at, failOps });
+  const r = await run(db, slot, { board, think, nowMs: at });
+  const date = new Date(at + 5.5 * HOUR).toISOString().slice(0, 10);
+  return { board, r, rec: recOf(db, slot, date), items: itemOps(board), notes: noteOps(board) };
+}
+const lastDecision = async (db) => (await db.collection('marketing_decisions').where('orgId', '==', 'o').get()).docs.at(-1).data().text;
+
+test('autopilotConfig: escalateTo is optional and needs a valid key', () => {
+  const c = (escalateTo) => R.autopilotConfig({ marketing: { autopilot: { escalateTo } } }).escalateTo;
+  assert.equal(c(undefined), null);
+  assert.equal(c({ name: 'Sagul sir', uid: 'uid-s' }), null);
+  assert.deepEqual(c(OWNER), OWNER);
+  assert.deepEqual(c({ key: 'sagul' }), { key: 'sagul', name: 'sagul', uid: null });
+});
+
+test('escalation: a block of over 24 h becomes one task for the owner and one note, amounts in the reason included', async () => {
+  const db = setupOwner();
+  const { r, rec, items, notes } = await wake(db, [stuckItem()]);
+  assert.equal(items.length, 1);
+  const t = items[0];
+  assert.match(t.externalId, new RegExp(`^o:escalation:unblock-[0-9a-f]{16}:${T0}$`));
+  assert.equal(t.goalId, 'G0');
+  assert.equal(t.title, 'Unblock Vignesh: Meta ad account: payment card and a Rs 60,000 account spending limit');
+  assert.ok(t.why.includes(`"${REASON}"`));
+  assert.deepEqual([t.assigneeUid, t.assigneeName, t.dueAt], ['uid-s', 'Sagul sir', ist(`${DATE}T18:00`)]);
+  assert.ok(t.steps.length >= 3 && t.steps.every((s, i) => s.startsWith(`${i + 1}. `)));
+  assert.deepEqual(notes.map((n) => [n.itemId, n.updateId]), [['ext_meta-ad-account-limit', `bosun-escalated-${T0}`]]);
+  assert.match(notes[0].text, /Passed to Sagul sir/);
+  assert.deepEqual([r.escalated, r.planned, r.status], [1, 0, 'done']);
+  assert.deepEqual(rec.opsSent.slice(-2).map((o) => o.op), ['upsert_item', 'add_update']);
+  assert.match(await lastDecision(db), /0 task\(s\) sent.*1 blocked over 24 h, 1 escalated to Sagul sir\./);
+  assert.deepEqual(plannedOf(db), {}); // nobody's day limits are used
+});
+
+test('escalation: the text stays within the board\'s limits', () => {
+  const t = R.escalationTask({ itemId: 'i', goalId: 'G0', title: 'T'.repeat(200), assigneeName: 'N'.repeat(120), blockedReason: 'r'.repeat(1000) },
+    { orgId: 'o', to: OWNER, sinceMs: T0, date: DATE, slot: '0830', nowMs: NOW });
+  assert.ok(t.title.length <= 200 && t.why.length <= 1000 && t.unblocks.length <= 500 && t.externalId.length <= 200);
+  assert.ok(t.steps.every((s) => s.length <= 500));
+});
+
+test('escalation: one only across runs, also after the owner finished or dropped it, and after the mirror is lost', async () => {
+  for (const status of ['done', 'dropped']) {
+    const db = setupOwner();
+    const first = (await wake(db, [stuckItem()])).items[0];
+    // Our own note bumps the blocked item; the owner closes the task; Vignesh has not unblocked yet.
+    const bumped = stuckItem({ updatedAtMs: NOW + 1 });
+    const closed = { ...first, itemId: 'ext_owner', kind: 'person', status, updatedAtMs: NOW + HOUR };
+    const second = await wake(db, [bumped, closed], { slot: '1300', at: NOW + 4.5 * HOUR });
+    assert.equal(second.items.length + second.notes.length, 0);
+    // No log on the item and no mirror: the start shifts to the last change, and it is still the same block.
+    for (const k of [...db.docs.keys()]) if (k.startsWith(`${R.MIRROR_COL}/`)) db.docs.delete(k);
+    const third = await wake(db, [stuckItem({ updates: [], updatedAtMs: NOW + 1 })], { at: NOW + 48 * HOUR });
+    assert.equal(third.rec.blocked.length, 1);
+    assert.equal(third.items.length + third.notes.length, 0);
+  }
+});
+
+test('escalation: a mirror written before this change (no log start) does not lead to a second task when the item is read again', async () => {
+  for (const start of [T0 + HOUR, T0 - HOUR]) { // the log may say the block began before or after what the mirror had
+    const db = setupOwner();
+    await wake(db, [stuckItem({ updates: [], updatedAtMs: start })]);
+    assert.equal(db.raw(R.STATE_COL, 'o').escalations['ext_meta-ad-account-limit'].sinceMs, start);
+    assert.equal((await wake(db, [stuckItem({ updatedAtMs: NOW + 1 })], { slot: '1300', at: NOW + 4.5 * HOUR })).items.length, 0);
+  }
+});
+
+test('escalation: with state and mirror both lost the key is the same, so the board keeps one task', async () => {
+  const a = (await wake(setupOwner(), [stuckItem()])).items[0].externalId;
+  const b = (await wake(setupOwner(), [stuckItem({ updatedAtMs: NOW - HOUR })])).items[0].externalId;
+  assert.equal(a, b);
+});
+
+test('escalation: no escalateTo, or one without a uid, sends nothing and warns once; nothing to pass on, no warning', async () => {
+  for (const to of [null, { key: 'sagul', name: 'Sagul sir' }]) {
+    const db = setupOwner('live', to);
+    const { board, rec, r } = await wake(db, [stuckItem()], { think: thinker([task()]) });
+    assert.deepEqual(itemOps(board).map((o) => o.externalId), [ID]);
+    assert.equal(noteOps(board).length, 0);
+    assert.equal(r.status, 'done');
+    assert.equal(rec.warnings.length, 1);
+    assert.match(rec.warnings[0], /^escalation: 1 item\(s\) .*escalateTo/);
+    assert.deepEqual((await wake(setupOwner('live', to), [stuckItem({ status: 'todo' })])).rec.warnings, []);
+  }
+});
+
+test('escalation: still goes out when planning fails', async () => {
+  const { items, rec } = await wake(setupOwner(), [stuckItem()], { think: async () => { throw new Error('credit balance is too low'); } });
+  assert.equal(items.length, 1);
+  assert.match(rec.errors.join(), /think: credit balance/);
+});
+
+test('escalation: not for the owner\'s own item, a developer item, or a block of under 24 h; not from a stale board', async () => {
+  const mine = [stuckItem({ assigneeUid: 'uid-s' }), stuckItem({ itemId: 'dev', kind: 'dev' }),
+    stuckItem({ itemId: 'new', updates: [logLine(NOW - 5 * HOUR, 'Blocked: x')] })];
+  const { items, notes } = await wake(setupOwner(), mine);
+  assert.equal(items.length + notes.length, 0);
+
+  const db = setupOwner();
+  await wake(db, [stuckItem({ updates: [logLine(NOW - 23 * HOUR, 'Blocked: x')] })]);
+  const board = { ...fakeBoard(), listItemsSince: async () => ({ ok: false, status: 500, error: 'read_failed' }) };
+  await run(db, '1300', { board, think: thinker([]), nowMs: NOW + 4.5 * HOUR });
+  assert.equal(itemOps(board).length, 0);
+  assert.equal((await wake(db, [], { slot: '1800', at: NOW + 9.5 * HOUR })).items.length, 1);
+});
+
+test('escalation: a dry run records what it would send, and leaves the live one still to do', async () => {
+  const db = setupOwner('dry');
+  const { board, rec, r } = await wake(db, [stuckItem()]);
+  assert.deepEqual(board.calls.map((c) => c.op), ['list']);
+  assert.deepEqual(rec.wouldSend.slice(-2).map((o) => o.op), ['upsert_item', 'add_update']);
+  assert.deepEqual([r.escalated, r.planned], [1, 0]);
+  assert.match(await lastDecision(db), /1 would be escalated to Sagul sir/);
+  db.docs.get('organisations/o').marketing.autopilot.mode = 'live';
+  assert.equal((await wake(db, [], { slot: '1300', at: NOW + 4.5 * HOUR })).items.length, 1);
+});
+
+test('escalation: a refused task or note is tried again at the next wake, and only the part that failed', async () => {
+  const db = setupOwner();
+  const no = (op) => ({ [op]: { status: 503, error: 'busy' } });
+  const a = await wake(db, [stuckItem()], { failOps: no('upsert_item') });
+  assert.equal(a.r.escalated, 0);
+  assert.equal(a.notes.length, 0); // no note about a task that is not there
+  assert.equal(a.rec.opsRefused[0].reason, 'busy');
+  const b = await wake(db, [], { slot: '1300', at: NOW + 4.5 * HOUR, failOps: no('add_update') });
+  assert.equal(b.items[0].externalId, a.items[0].externalId);
+  const c = await wake(db, [], { slot: '1800', at: NOW + 9.5 * HOUR });
+  assert.deepEqual([c.items.length, c.notes.length], [0, 1]);
+  const d = await wake(db, [], { at: NOW + 24 * HOUR });
+  assert.equal(d.items.length + d.notes.length, 0);
+});
+
+test('escalation: unblocked and blocked again is a new task after its own 24 h, whether or not a wake saw it open', async () => {
+  for (const seenOpen of [true, false]) {
+    const db = setupOwner();
+    const first = (await wake(db, [stuckItem()])).items[0].externalId;
+    const T1 = NOW + 6 * HOUR;
+    const log = [...stuckItem().updates, logLine(NOW + 2 * HOUR, 'Started')];
+    if (seenOpen) await wake(db, [stuckItem({ status: 'doing', blockedReason: null, updates: log, updatedAtMs: NOW + 2 * HOUR })], { slot: '1300', at: NOW + 4.5 * HOUR });
+    const again = stuckItem({ blockedReason: 'card declined', updates: [...log, logLine(T1, 'Blocked: card declined'), logLine(T1 + HOUR, 'Blocked: card declined twice')], updatedAtMs: T1 + HOUR });
+    assert.equal((await wake(db, [again], { slot: '1800', at: NOW + 9.5 * HOUR })).items.length, 0);
+    const { items, notes } = await wake(db, [], { slot: '1300', at: NOW + 52.5 * HOUR });
+    assert.equal(items.length, 1);
+    assert.notEqual(items[0].externalId, first);
+    assert.ok(items[0].externalId.endsWith(`:${T1}`));
+    assert.deepEqual(notes.map((n) => n.updateId), [`bosun-escalated-${T1}`]);
+  }
+});
+
+test('escalation: a full day does not stop it, and it uses up nobody\'s day', async () => {
+  const db = setupOwner();
+  const many = Array.from({ length: 8 }, (_, i) => task({ slug: `calls-batch-${i}`, minutes: 30 }));
+  const { items } = await wake(db, [stuckItem()], { think: thinker(many) });
+  assert.equal(items.length, 9);
+  assert.equal(Object.keys(plannedOf(db)).length, 8);
+});
+
+test('the prompt says blocked items are passed on by themselves only when there is someone to pass them to', async () => {
+  for (const [to, says] of [[OWNER, true], [null, false]]) {
+    const think = thinker([]);
+    await wake(setupOwner('live', to), [stuckItem()], { think });
+    assert.equal(/passed to Sagul sir by itself after 24 hours/.test(think.seen[0].prompt), says);
+    assert.match(think.seen[0].prompt, /blocked or not: it is dropped\. Leave open items alone/);
+  }
+});
