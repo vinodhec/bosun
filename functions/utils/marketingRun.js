@@ -13,7 +13,13 @@
  *           work already has an open item on the board (duplicateOf below: dropped, never sent); a
  *           short note (add_update) on an existing item when the plan has something new to say. Chasing is
  *           plain code: a past-due item that is not done gets one reminder a day; an item blocked
- *           for over 24 h is listed in the run record for a person.
+ *           for over 24 h is listed in the run record.
+ *   Escalate also plain code, so it works when planning fails: each block of over 24 h becomes ONE task
+ *           for the person in `marketing.autopilot.escalateTo` = { key, name, uid } (the business
+ *           owner), plus one note on the blocked item. Outside the day limits and duplicateOf. What
+ *           was sent is kept in the state doc (`escalations`), so a task the owner has done or
+ *           dropped is never sent again; a later block of the same item is a new one. Optional:
+ *           without a uid nothing is sent and the run record carries a warning.
  *   Write   a run record (ops sent, refused and why, cursor, cost) and a `record` entry in the
  *           decision log (listed, never injected into chat prompts).
  *
@@ -35,6 +41,7 @@
  * stops with status 'not-configured'; a dry run lists the same problems as `warnings`. Model cost is recorded in the usage collections but never debited from the wallet:
  * the marketing fee is flat with AI usage included.
  */
+import crypto from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { marketingChargePaise, marketingCapState, MARKETING_MONTHLY_CAP_PAISE } from '../shared/billing.js';
 import { walletHalts } from './walletGate.js';
@@ -58,6 +65,7 @@ export const MAX_MINUTES_PER_DAY = 240;
 export const DEFAULT_ASSIGNEES = [{ key: 'vignesh', name: 'Vignesh', uid: null }];
 export const WORK_DAY_END = '18:00'; // IST; same hour the board seed uses
 export const DUE_MARGIN_MINUTES = 60;
+const ESCALATION_MINUTES = 30; // only used to pick a due time the owner can meet
 const EVENING_SLOT = '1800';
 const STALE_RUN_MS = 15 * 60 * 1000; // the function itself is stopped after 9 minutes
 const BLOCKED_LIST_AFTER_MS = 24 * 3600 * 1000;
@@ -84,12 +92,14 @@ const opResult = (r) => plain({ ok: r.ok === true, status: r.status, error: r.er
 
 // ── Config ────────────────────────────────────────────────────────────────────────────────────
 
+const validPerson = (a) => Boolean(a) && /^[a-z0-9_-]{1,40}$/.test(String(a.key || ''));
+const toPerson = (a) => ({ key: a.key, name: String(a.name || a.key).slice(0, 120), uid: a.uid ? String(a.uid).slice(0, 128) : null });
+
 export function autopilotConfig(org) {
   const cfg = org?.marketing || {};
   const ap = cfg.autopilot || {};
   const assignees = (Array.isArray(ap.assignees) && ap.assignees.length ? ap.assignees : DEFAULT_ASSIGNEES)
-    .filter((a) => a && /^[a-z0-9_-]{1,40}$/.test(String(a.key || '')))
-    .map((a) => ({ key: a.key, name: String(a.name || a.key).slice(0, 120), uid: a.uid ? String(a.uid).slice(0, 128) : null }));
+    .filter(validPerson).map(toPerson);
   let boardBaseUrl = String(ap.boardBaseUrl || '');
   if (!boardBaseUrl && cfg.dataUrl) {
     try { boardBaseUrl = new URL(cfg.dataUrl).origin; } catch { boardBaseUrl = ''; }
@@ -98,6 +108,8 @@ export function autopilotConfig(org) {
     mode: MODES.includes(ap.mode) ? ap.mode : 'off',
     boardBaseUrl,
     assignees: assignees.length ? assignees : DEFAULT_ASSIGNEES,
+    // Who gets a task when someone's item stays blocked (the business owner). Never planned for by the model.
+    escalateTo: validPerson(ap.escalateTo) ? toPerson(ap.escalateTo) : null,
     allowedClaims: Array.isArray(ap.allowedClaims) ? ap.allowedClaims.map(String).filter(Boolean) : [],
     lane: ap.lane === 'deep' ? 'deep' : 'quick',
     goalSeed: GOAL_SEEDS[ap.goalSeed] ? ap.goalSeed : null,
@@ -349,6 +361,79 @@ export function blockedTooLong(items, nowMs) {
     }));
 }
 
+// ── Escalating a block to the owner (code only) ───────────────────────────────────────────────
+
+const BLOCK_LOG = /^(Blocked: |Restored to Blocked$|Edited: .*\bset to Blocked\b)/s;
+const UNBLOCK_LOG = /^(Started$|Marked done|Restored to |Edited: .*\b(set to (To do|Doing|Done)|dropped)\b)/s;
+
+/**
+ * When the block an item is in now began, from the board's own update log, or null when the log does
+ * not say. It catches an item that was unblocked and blocked again between two wakes, and gives the
+ * same answer if our mirror is lost. Writing a new reason while already blocked is the same block.
+ */
+export function blockStartFromLog(item) {
+  if (item.status !== 'blocked') return null;
+  let start = null;
+  for (const u of Array.isArray(item.updates) ? item.updates : []) {
+    if (!u || u.by?.uid === 'agent') continue;
+    const text = String(u.text || '');
+    if (BLOCK_LOG.test(text)) start ??= Number(u.at) || null;
+    else if (UNBLOCK_LOG.test(text)) start = null;
+  }
+  return start;
+}
+
+/** Person items blocked for over 24 hours that are not already with the owner. */
+export function itemsToEscalate(items, { nowMs, ownerUid = null }) {
+  const stuck = new Set(blockedTooLong(items, nowMs).map((b) => b.itemId));
+  return items.filter((it) => isPerson(it) && stuck.has(it.itemId) && !(ownerUid && it.assigneeUid === ownerUid));
+}
+
+/**
+ * What is already sent for the block this item is in, or null. The start of a block can shift when the
+ * mirror is lost, so only a start read from the board's log, after the task was sent, is a new block.
+ * (An item seen unblocked has its entry removed in runForOrg.)
+ */
+export function priorEscalation(item, escalations = {}) {
+  const e = escalations[item.itemId];
+  return e && !(Number(item.blockLoggedMs) > e.sentAtMs) ? e : null;
+}
+
+const clip = (v, max) => {
+  const t = String(v || '').replace(/\s+/g, ' ').trim();
+  return t.length > max ? `${t.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…` : t;
+};
+
+/**
+ * The owner's task for one blocked item, within the board's field limits (title 200, why 1000,
+ * step 500). Fixed wording around a person's own words, so it does not go through checkClaims: that
+ * gate is for text the model writes, and a reason may well name an amount.
+ */
+export function escalationTask(item, { orgId, to, sinceMs, date, slot, nowMs }) {
+  const who = clip(item.assigneeName, 60);
+  const them = who || 'the team';
+  const reason = clip(item.blockedReason, 700);
+  const itemKey = crypto.createHash('sha256').update(String(item.itemId)).digest('hex').slice(0, 16);
+  return {
+    externalId: `${orgId}:escalation:unblock-${itemKey}:${sinceMs}`,
+    goalId: item.goalId,
+    title: clip(`Unblock${who ? ` ${who}` : ''}: ${item.title}`, 200),
+    why: `This task has been blocked since ${istDay(sinceMs)} and cannot go on without you. ${reason ? `The reason written on it: "${reason}"` : 'No reason is written on it.'}`,
+    unblocks: clip(item.title, 200),
+    steps: [
+      `1. Open the blocked task on the Work board: "${clip(item.title, 200)}"`,
+      `2. Read the reason and do what it asks for, or give ${them} what is needed. If it is not clear, ask ${them}.`,
+      '3. Do not write passwords, OTPs or card numbers on the board.',
+      `4. Tell ${them} it is done, tick these steps and mark this task done.`,
+    ],
+    assigneeUid: to.uid, assigneeName: to.name,
+    dueAt: meetableDue({ date, slot, nowMs, minutes: ESCALATION_MINUTES, dueTime: WORK_DAY_END }).dueAt,
+    proofRequired: false,
+  };
+}
+
+export const escalationNote = (to) => `Passed to ${to.name}, who now has a task on this board to clear the block. When it is cleared, press Start here and carry on.`;
+
 const istTime = (ms) => new Date(ms + IST_MS).toISOString().slice(11, 16);
 const istDay = (ms) => new Date(ms + IST_MS).toISOString().slice(0, 10);
 
@@ -365,14 +450,15 @@ async function updateMirror(db, orgId, items, nowMs) {
     if (!it || !it.itemId) continue;
     const ref = db.collection(MIRROR_COL).doc(mirrorId(orgId, it.itemId));
     const prior = (await ref.get()).data() || null;
-    let blockedSinceMs = null;
-    if (it.status === 'blocked') blockedSinceMs = prior?.status === 'blocked' && prior.blockedSinceMs ? prior.blockedSinceMs : Number(it.updatedAtMs) || nowMs;
+    const blockLoggedMs = blockStartFromLog(it);
+    let blockedSinceMs = blockLoggedMs;
+    if (it.status === 'blocked' && !blockedSinceMs) blockedSinceMs = prior?.status === 'blocked' && prior.blockedSinceMs ? prior.blockedSinceMs : Number(it.updatedAtMs) || nowMs;
     await ref.set(plain({
       orgId, itemId: it.itemId, externalId: it.externalId || null, goalId: it.goalId || null, kind: it.kind || 'person',
       title: String(it.title || '').slice(0, 200), status: it.status || 'todo', blockedReason: it.blockedReason || null,
       assigneeName: it.assigneeName || null, assigneeUid: it.assigneeUid || null, dueAt: Number(it.dueAt) || null,
       stepsDone: (it.steps || []).filter((s) => s.done).length, stepsTotal: (it.steps || []).length,
-      proofCount: (it.proof || []).length, updatedAtMs: Number(it.updatedAtMs) || 0, blockedSinceMs, mirroredAtMs: nowMs,
+      proofCount: (it.proof || []).length, updatedAtMs: Number(it.updatedAtMs) || 0, blockedSinceMs, blockLoggedMs, mirroredAtMs: nowMs,
     }));
   }
 }
@@ -384,7 +470,7 @@ async function openMirrorItems(db, orgId) {
 
 // ── Think ─────────────────────────────────────────────────────────────────────────────────────
 
-export function buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees, adsStatus = null }) {
+export function buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees, adsStatus = null, escalateTo = null }) {
   const goalLines = goals.map((g) => {
     const t = nextTarget(g, date);
     return `- ${g.goalId} ${g.title}: ${g.measure}. Now ${g.baseline?.text ?? g.baseline?.value ?? 'unknown'}${t ? `; next target ${t.text || t.value} by ${t.by}` : ''}.`;
@@ -421,6 +507,7 @@ export function buildThinkPrompt({ date, slot, goals, numbers, openItems, planne
       ? `- Anything you add at this check-in is work for the next working day and will be due ${nextDay} at ${WORK_DAY_END} IST. Write "${WORK_DAY_END}" as dueTime.`
       : `- Due times are later today, by ${WORK_DAY_END} IST, and leave the task's minutes plus an hour from now. Work that cannot fit today is moved to ${nextDay} at ${WORK_DAY_END} IST.`,
     '- "tasks" is only for work that is NOT on the board yet. Never return a task that repeats, rewords, splits or schedules part of an open item above, blocked or not: it is dropped. Leave open items alone.',
+    ...(escalateTo?.uid ? [`- A blocked item is passed to ${escalateTo.name} by itself after 24 hours. Never add a task or a note to escalate, chase or unblock one.`] : []),
     '- If someone needs to know something new about an open item, add one short note to it in "updates" with its exact id. Not a reminder (those go out by themselves). Usually "updates" is empty.',
     '- Prefer fewer, sharper tasks. If nothing new is worth doing, return an empty list.',
     '',
@@ -553,6 +640,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     errors: [], warnings: [], cursor: null, cost: { bosunKeyCostUsd: 0, byokCostUsd: 0, pricePaise: 0, debitedInr: 0 }, note: '',
   };
   let chased = 0;
+  let escalated = 0;
   try {
     try {
       for (const id of await closeStaleRuns(db, orgId, { nowMs, opId })) record.warnings.push(`earlier run ${id} never finished; closed as failed`);
@@ -591,11 +679,13 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     const state = (await stateRef.get()).data() || {};
     const cursorMs = Number(state.cursorMs) || 0;
     record.cursor = { from: cursorMs, to: cursorMs };
+    const escalations = { ...(state.escalations || {}) }; // live only: { [itemId]: { externalId, sinceMs, sentAtMs, noted } }
     let boardUnread = false;
     if (board) {
       const read = await board.listItemsSince(cursorMs);
       if (read.ok) {
         await updateMirror(db, orgId, read.items, nowMs);
+        for (const it of read.items) if (it?.itemId && it.status !== 'blocked') delete escalations[it.itemId];
         if (read.asOf > cursorMs) record.cursor.to = read.asOf;
       } else {
         boardUnread = true;
@@ -624,7 +714,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     const before = state.day?.planned || {};
     day.planned = sameDay ? { dry: {}, live: {}, ...before } : { dry: carriedPlan(before.dry, date), live: carriedPlan(before.live, date) };
     // The whole doc is written, not merged: a merge would keep earlier days' entries inside `planned`.
-    const saveState = (cursorMsNow) => stateRef.set(plain({ ...state, orgId, cursorMs: cursorMsNow, day, lastRunOpId: opId, updatedAtMs: nowMs }));
+    const saveState = (cursorMsNow) => stateRef.set(plain({ ...state, orgId, cursorMs: cursorMsNow, day, escalations, lastRunOpId: opId, updatedAtMs: nowMs }));
     const planned = day.planned[cfg.mode] || {};
 
     // ── Think ──
@@ -638,7 +728,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     } else if (marketingCapState(usedPaise, cfg.aiCeilingPaise).state === 'stopped') {
       record.note = 'monthly AI ceiling reached: no planning call this wake';
     } else {
-      const prompt = buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees: cfg.assignees, adsStatus });
+      const prompt = buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees: cfg.assignees, adsStatus, escalateTo: cfg.escalateTo });
       const think = deps.think || ((args) => thinkWithLanes({ ...args, lane: cfg.lane }));
       let out = { text: '', spend: M.newSpend() };
       try {
@@ -718,6 +808,35 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
       if (r.ok && !r.dry) await markGoalSynced(db, orgId, g.goalId, nowMs);
     }
 
+    // Blocks of over 24 h go to the owner: first, so nothing the model planned can get in the way. Not
+    // when the board could not be read (the block may be gone); the next wake does it then.
+    const toEscalate = boardUnread ? [] : itemsToEscalate(openItems, { nowMs, ownerUid: cfg.escalateTo?.uid });
+    if (toEscalate.length && !cfg.escalateTo?.uid) {
+      record.warnings.push(`escalation: ${toEscalate.length} item(s) blocked over 24 h not passed on: marketing.autopilot.escalateTo needs { key, name, uid }`);
+    } else {
+      for (const it of toEscalate) {
+        let sent = priorEscalation(it, escalations);
+        if (!sent) {
+          const payload = escalationTask(it, { orgId, to: cfg.escalateTo, sinceMs: it.blockedSinceMs, date, slot, nowMs });
+          const r = await send('upsert_item', payload, () => board.upsertItem(payload));
+          if (!r.ok) continue; // same key again at the next wake
+          escalated += 1;
+          sent = { externalId: payload.externalId, sinceMs: it.blockedSinceMs, sentAtMs: nowMs, noted: false };
+          if (live) {
+            escalations[it.itemId] = sent;
+            await saveState(cursorMs);
+          }
+        }
+        if (sent.noted) continue;
+        const note = { itemId: it.itemId, text: escalationNote(cfg.escalateTo), updateId: `bosun-escalated-${sent.sinceMs}` };
+        const r = await send('add_update', note, () => board.addUpdate(note));
+        if (r.ok && live) {
+          sent.noted = true;
+          await saveState(cursorMs);
+        }
+      }
+    }
+
     for (const t of limited.accepted) {
       const payload = {
         externalId: t.externalId, goalId: t.goalId, title: t.title, why: t.why, unblocks: '', steps: t.steps,
@@ -766,14 +885,14 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
 
   record.finishedAtMs = Date.now();
   await finishRun(runRef, record);
-  const planned = record.mode === 'live' ? record.opsSent.filter((o) => o.op === 'upsert_item').length : record.wouldSend.filter((o) => o.op === 'upsert_item').length;
+  const planned = (record.mode === 'live' ? record.opsSent : record.wouldSend).filter((o) => o.op === 'upsert_item').length - escalated;
   try {
     await M.addDecision(db, orgId, {
-      text: `Autopilot ${SLOTS[slot]} run, ${date} (${record.mode}${{ 'not-configured': ', not started', failed: ', failed' }[record.status] || ''}): ${planned} task(s) ${record.mode === 'live' ? 'sent' : 'would be sent'}, ${record.dropped.length} dropped, ${record.opsRefused.length} refused, ${chased} reminder(s), ${record.blocked.length} blocked over 24 h. ${record.note}${['not-configured', 'failed'].includes(record.status) ? record.errors.join('; ') : ''}`.trim(),
+      text: `Autopilot ${SLOTS[slot]} run, ${date} (${record.mode}${{ 'not-configured': ', not started', failed: ', failed' }[record.status] || ''}): ${planned} task(s) ${record.mode === 'live' ? 'sent' : 'would be sent'}, ${record.dropped.length} dropped, ${record.opsRefused.length} refused, ${chased} reminder(s), ${record.blocked.length} blocked over 24 h${escalated ? `, ${escalated} ${record.mode === 'live' ? '' : 'would be '}escalated to ${cfg.escalateTo.name}` : ''}. ${record.note}${['not-configured', 'failed'].includes(record.status) ? record.errors.join('; ') : ''}`.trim(),
       by: 'Marketing autopilot', status: 'record',
     });
   } catch (e) {
     console.error('marketingRun:decision', orgId, e?.message || e);
   }
-  return { orgId, opId, status: record.status, mode: record.mode, planned, dropped: record.dropped.length, refused: record.opsRefused.length, chased, blocked: record.blocked.length };
+  return { orgId, opId, status: record.status, mode: record.mode, planned, dropped: record.dropped.length, refused: record.opsRefused.length, chased, blocked: record.blocked.length, escalated };
 }
