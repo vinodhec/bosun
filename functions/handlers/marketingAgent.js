@@ -29,6 +29,7 @@ import {
   accrueComposeCharge, isServicePaused, flatMarketingPlan,
 } from '../shared/billing.js';
 import * as M from '../utils/marketingAgent.js';
+import { orgSiteUrl } from '../utils/marketingLinks.js';
 
 const REGION = 'asia-south1';
 const SERVICE = 'marketing_agent';
@@ -59,9 +60,9 @@ export function publicStatus(usage, capPaise) {
 
 /** Signed call to the customer platform for one code-computed report. */
 export function platformNumbers({ orgId, dataUrl, secret }) {
-  return async ({ report, days, town }) => {
+  return async ({ report, days, town, weeks }) => {
     if (!dataUrl) throw new Error('numbers-not-connected');
-    const body = JSON.stringify({ orgId, report, days, town: town || '' });
+    const body = JSON.stringify({ orgId, report, days, town: town || '', ...(weeks ? { weeks } : {}) });
     const { signature, timestamp } = signPayload(secret, body);
     const resp = await fetch(dataUrl, {
       method: 'POST',
@@ -187,7 +188,7 @@ export async function handleMarketing({ db, body, deps = {} }) {
     geminiKey: secrets.marketing?.geminiKey || '', geminiModel: secrets.marketing?.geminiModel || '',
   };
   const common = {
-    db, orgId, keys, profile: cfg.profile || {},
+    db, orgId, keys, profile: cfg.profile || {}, siteUrl: orgSiteUrl({ marketing: cfg }),
     fetchNumbers: deps.fetchNumbers || platformNumbers({ orgId, dataUrl: cfg.dataUrl, secret: secrets.sourcing?.secret }),
   };
 

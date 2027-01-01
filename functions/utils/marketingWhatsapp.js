@@ -30,6 +30,7 @@
 import { signPayload } from './sourcing.js';
 import { ORG_SECRETS } from './publish/orgs.js';
 import { checkGuard, connectionsConfig, istDateKey, killSwitchOn, loadOrg, modeOf, refuse, runOp, MarketingRefusal } from './marketingOps.js';
+import { orgSiteUrl, tagLinksInText, tagUrlEnding } from './marketingLinks.js';
 
 export const WA_DAILY = 'marketing_whatsapp_daily';
 export const TEMPLATE_NAME_RE = /^[a-z0-9_]{1,512}$/;
@@ -99,7 +100,11 @@ export async function sendWhatsappTemplate(db, orgId, input = {}, { fetch, conte
   const org = await loadOrg(db, orgId);
   const mode = modeOf(org, 'whatsapp');
   const cfg = whatsappConfig(org);
-  const { opId, templateName, language = 'en', parameters = [], buttonUrlParam = null, phone = null, listRef = null } = input;
+  const { opId, templateName, language = 'en', phone = null, listRef = null } = input;
+  // Links to the customer's own site get our tags before the content check and the log.
+  const tags = { siteUrl: orgSiteUrl(org), channel: 'whatsapp', goalId: input.goalId, campaign: input.campaign || templateName, content: opId };
+  const parameters = Array.isArray(input.parameters) ? input.parameters.map((p) => (typeof p === 'string' ? tagLinksInText(p, { ...tags, bare: true }) : p)) : input.parameters === undefined ? [] : input.parameters;
+  const buttonUrlParam = input.buttonUrlParam ? tagUrlEnding(input.buttonUrlParam, tags) : null;
   const request = { templateName, language, parameters, buttonUrlParam, phone: phone ? `…${String(phone).slice(-4)}` : null, listRef, maxRecipients: input.maxRecipients ?? null };
   return runOp(db, { orgId, opId, kind: 'whatsapp.send', mode, request, now, log }, async () => {
     if (!org) return refuse('NO_ORG', 'organisation not found');

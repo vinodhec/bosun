@@ -4,7 +4,8 @@
  * One doc per goal in `marketing_goals/{orgId}__{goalId}`, with `orgId` on the doc like the other
  * marketing_* collections. Server-only (default-deny rules); written by code and by the seed.
  *
- * Shape: { orgId, goalId, title, measure, unit, baseline: { value, high?, text }, targets: [{ by:
+ * Shape: { orgId, goalId, title, measure, unit, baseline: { value, high?, text,
+ * longValue?, realAbove?, unknown?, sources? }, targets: [{ by:
  * 'YYYY-MM-DD', value, text }], order, status: 'open'|'done'|'dropped', createdAtMs, updatedAtMs,
  * boardSyncedAtMs }. `goalId` must be a board-safe id ([A-Za-z0-9_-]), since the board's goal doc id
  * is the same string.
@@ -27,7 +28,9 @@ export const MAADIVEEDU_GOALS = [
   {
     goalId: 'G1', order: 1, title: 'Owners posting themselves',
     measure: 'Distinct owners posting their own listing in a week (not staff-sourced)',
-    unit: 'per_week', baseline: { value: 11, text: '~11 a week (4 weeks to 21 Dec 2026)' },
+    unit: 'per_week',
+    // Frozen 30 Dec 2026 (all cities, 4 weeks to 27 Dec): see marketingGoalReport.js#baselineOf.
+    baseline: { value: 11.5, longValue: 17.5, realAbove: 18, unknown: 11.5, text: '11.5 a week (4 weeks to 27 Dec 2026); 17.5 over 8 weeks. Real growth only above 18' },
     targets: [
       { by: '2027-03-31', value: 20, text: '20 a week (stretch 30)' },
       { by: '2027-06-30', value: 35, text: '35 a week (stretch 50)' },
@@ -37,7 +40,8 @@ export const MAADIVEEDU_GOALS = [
   {
     goalId: 'G2', order: 2, title: 'Genuine buyers enquiring',
     measure: 'Distinct genuine buyers enquiring in a week',
-    unit: 'per_week', baseline: { value: 60, text: '~60 a week (4 weeks to 21 Dec 2026)' },
+    unit: 'per_week',
+    baseline: { value: 64, longValue: 63, unknown: 36, sources: { 'chatgpt.com': 25 }, text: '64 a week (4 weeks to 27 Dec 2026); 63 over 8 weeks' },
     targets: [
       { by: '2027-03-31', value: 85, text: '85 a week (stretch 100)' },
       { by: '2027-06-30', value: 120, text: '120 a week (stretch 160)' },

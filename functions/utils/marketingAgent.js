@@ -30,6 +30,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { GoogleGenAI } from '@google/genai';
 import { FieldValue } from 'firebase-admin/firestore';
 import { CLAUDE_HAIKU, usageCostUsd, generateStructured } from './claude.js';
+import { buildTaggedLink, tagLinksInText } from './marketingLinks.js';
 
 export const FABLE = 'claude-fable-5-2';
 /** $ per 1M tokens. Fable: input / output / cache read / 5-minute cache write. */
@@ -180,7 +181,8 @@ export async function listDecisions(db, orgId) {
  * into a conversation's system prompt, which only takes `active` decisions.
  */
 export async function addDecision(db, orgId, { text, by = '', overrules = null, status = 'active' }) {
-  const clean = String(text || '').trim().slice(0, 600);
+  // A run record is only listed, never put in a prompt, so it may be longer than a decision.
+  const clean = String(text || '').trim().slice(0, status === 'record' ? 1500 : 600);
   if (clean.length < 8) return { error: 'too-short' };
   return db.runTransaction(async (tx) => {
     const snap = await tx.get(db.collection(COL.decisions).where('orgId', '==', orgId));
@@ -476,6 +478,24 @@ function checkerPrompt({ brief, body, facts }) {
   ].filter(Boolean).join('\n');
 }
 
+/** Draft channel → link channel, and whether the link goes in the text itself or beside it. */
+const DRAFT_LINKS = {
+  instagram: ['instagram', 'Link for the bio or a story sticker'], facebook: ['facebook', ''], whatsapp_status: ['whatsapp_status', ''],
+  google_business: ['google_business', ''], youtube_short_script: ['youtube', 'Link for the description'],
+  blog_outline: ['blog', 'Link for the call to action'], google_ad: ['google_ad', 'Final URL'],
+};
+
+export function withDraftLink({ siteUrl, brief, body, id }) {
+  if (!siteUrl) return { body, link: null };
+  const [channel, label] = DRAFT_LINKS[brief.channel];
+  const args = { siteUrl, channel, goalId: 'G2', campaign: `${brief.town} ${brief.topic}`, content: `draft-${id}` };
+  const link = buildTaggedLink(args).url;
+  // Past drafts are shown to the writer, so a link in its text may carry an old draft's tags.
+  const tagged = tagLinksInText(body, { ...args, retag: true });
+  if (!label && tagged !== body) return { body: tagged, link };
+  return { body: `${tagged}\n\n${label ? `${label}: ` : ''}${link}`, link };
+}
+
 /**
  * Write one draft on the customer's ChatGPT key, then have a different model score it blind (it sees
  * the content and the facts, not who wrote it or why). Saved `pending` for a human to approve.
@@ -540,12 +560,14 @@ export async function createDraft(ctx) {
       }
     : { score: null, verdict: 'unchecked', problems: ['The second check did not run. Read this one with extra care.'], model: null };
 
+  // The link is made by code and added after the check, so whoever posts it has it ready. Drafts are for buyers (G2).
   const ref = db.collection(COL.drafts).doc();
+  const { body: finalBody, link } = withDraftLink({ siteUrl: ctx.siteUrl, brief, body, id: ref.id });
   await ref.set({
-    orgId, ...brief, body, writerModel, check: cleanCheck, status: 'pending',
+    orgId, ...brief, body: finalBody, link, writerModel, check: cleanCheck, status: 'pending',
     createdAtMs: Date.now(), createdAt: FieldValue.serverTimestamp(),
   });
-  return { id: ref.id, body, check: cleanCheck, brief };
+  return { id: ref.id, body: finalBody, link, check: cleanCheck, brief };
 }
 
 export async function listDrafts(db, orgId, { status = null, limit = 40 } = {}) {
