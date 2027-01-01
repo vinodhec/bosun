@@ -50,6 +50,7 @@ import { ORG_SECRETS } from './publish/orgs.js';
 import {
   MarketingRefusal, checkGuard, connectionsConfig, istDateKey, killSwitchOn, loadOrg, modeOf, refuse, runOp,
 } from './marketingOps.js';
+import { ensureTagged, orgSiteUrl } from './marketingLinks.js';
 
 export const ADS_VERSION = 'v27.0';
 export const GRAPH = 'https://graph.facebook.com';
@@ -293,8 +294,9 @@ export function makeAdsClient({ db, fetch, getToken = async () => null, budgetGu
     });
   }
 
-  async function createCreative(orgId, { opId, name, message, headline = '', description = '', link, imageUrl, imageHash, callToAction = 'LEARN_MORE' } = {}) {
+  async function createCreative(orgId, { opId, goalId = '', name, message, headline = '', description = '', link: rawLink, imageUrl, imageHash, callToAction = 'LEARN_MORE' } = {}) {
     const c = await ctx(orgId);
+    const link = ensureTagged(rawLink, { siteUrl: orgSiteUrl(c.org), channel: 'meta_ad', goalId, campaign: name || 'ad', content: opId });
     const linkData = {
       link, message: String(message || ''), ...(headline ? { name: headline } : {}), ...(description ? { description } : {}),
       ...(imageHash ? { image_hash: imageHash } : imageUrl ? { picture: imageUrl } : {}),

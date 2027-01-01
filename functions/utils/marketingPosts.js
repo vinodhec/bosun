@@ -10,6 +10,7 @@
  *   1. opId is required; a repeat of a finished op returns the first post id (ops log
  *      marketing_ops), and the publish queue's own idempotency key `mkt:{opId}` backs that up.
  *   2. Kill switch on: refused. Mode `off` (default): refused. organisations/{id}.marketingConnections.posting.mode
+ *      Links to the customer's own site in the caption get our tags (marketingLinks.js).
  *   3. The caption goes through contentGuard first. No guard in `live`: refused.
  *   4. `dry`: the post that would be queued is logged, nothing is queued.
  *   5. `live`: publishing must be on for the org and every platform connected; then the post is queued.
@@ -19,6 +20,7 @@ import { createPost } from './publish/service.js';
 import { isPublishEnabled } from './publish/orgs.js';
 import { TOKENS, tokenDocId } from './publish/tokens.js';
 import { MarketingRefusal, checkGuard, killSwitchOn, loadOrg, modeOf, refuse, runOp } from './marketingOps.js';
+import { orgSiteUrl, tagLinksInText } from './marketingLinks.js';
 
 export const POST_PLATFORMS = { instagram: 'instagram', facebook: 'facebook', facebook_page: 'facebook' };
 
@@ -55,9 +57,15 @@ async function connected(db, orgId, platform) {
 /**
  * @returns {Promise<{ status: 'done'|'dry'|'refused'|'in_progress', result: { postId, platforms }|null, reason, replay, opId }>}
  */
-export async function createMarketingPost(db, orgId, input = {}, { contentGuard, now = Date.now, log } = {}) {
-  const opId = input.opId;
+export async function createMarketingPost(db, orgId, rawInput = {}, { contentGuard, now = Date.now, log } = {}) {
+  const opId = rawInput.opId;
   const org = await loadOrg(db, orgId);
+  // Links in an Instagram caption cannot be tapped, so a shared caption is tagged as Facebook.
+  const onFacebook = /facebook/i.test(String(rawInput.platforms));
+  const caption = tagLinksInText(rawInput.caption, {
+    siteUrl: orgSiteUrl(org), bare: onFacebook, channel: onFacebook ? 'facebook' : 'instagram', goalId: rawInput.goalId, campaign: rawInput.campaign || 'post', content: opId,
+  });
+  const input = { ...rawInput, caption };
   const mode = modeOf(org, 'posting');
   const request = { platforms: input.platforms, caption: input.caption, mediaUrl: input.mediaUrl, publishAt: input.publishAt || null };
   return runOp(db, { orgId, opId, kind: 'post.create', mode, request, now, log }, async () => {

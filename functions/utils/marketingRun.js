@@ -5,10 +5,13 @@
  *   Claim   a transactional doc keyed `${orgId}:${slot}:${yyyy-mm-dd}`; a repeated trigger does nothing.
  *   Look    board items changed since the stored cursor (mirrored locally so chasing can see items
  *           that did not change), today's numbers through the same signed `get_numbers` call the
- *           chat uses, open goals, the ledger position.
+ *           chat uses, open goals, the ledger position, and owners and buyers this week against the
+ *           frozen baseline (marketingGoalReport.js), which goes on every run report.
  *   Think   ONE model call through the existing lanes in marketingAgent.js (the customer's ChatGPT
  *           key when set, Fable otherwise), returning JSON person tasks. The JSON is validated
  *           strictly here; anything that fails is dropped and logged.
+ *           Links are never the model's: it names channel, page and piece, and marketingLinks.js
+ *           makes the tagged link, which becomes the first step(s) of the task.
  *   Act     upsert_item per valid task (externalId `${orgId}:${goalId}:${slug}:${date}`), unless the
  *           work already has an open item on the board (duplicateOf below: dropped, never sent); a
  *           short note (add_update) on an existing item when the plan has something new to say. Chasing is
@@ -50,6 +53,8 @@ import { createBoardClient } from './marketingBoard.js';
 import { GOAL_SEEDS, listGoals, seedGoals, goalsNeedingSync, toBoardGoal, markGoalSynced, nextTarget } from './marketingGoals.js';
 import { ledgerPosition, istParts } from './marketingLedger.js';
 import { readAdsPauseStatus } from './marketingAds.js';
+import { LinkError, LINK_CHANNELS, MAX_TASK_LINKS, linksForTask, linkStep, orgSiteUrl, tagLinksInText } from './marketingLinks.js';
+import { WEEKLY_REQUEST, buildGoalReport } from './marketingGoalReport.js';
 
 export const SERVICE = 'marketing_autopilot';
 export const RUNS_COL = 'marketing_runs';
@@ -201,14 +206,14 @@ export const externalIdFor = (orgId, goalId, slug, date) => `${orgId}:${goalId}:
 
 /**
  * Strict check of one model task. Returns { ok: true, task } (normalised) or { ok: false, reason }.
- * ctx: { goalIds:Set, assignees:[{key}], date, nowMs, slot, allowedClaims, planned }
+ * ctx: { goalIds:Set, assignees:[{key}], date, nowMs, slot, allowedClaims, planned, siteUrl }
  * `planned` is the day's plan so far; a task already in it is an update, and keeps the due time it
  * has when the new one could not be met today.
  */
 export function validateTask(raw, ctx) {
   const bad = (reason) => ({ ok: false, reason });
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return bad('not-an-object');
-  const allowedKeys = new Set(['goalId', 'slug', 'title', 'why', 'steps', 'dueTime', 'minutes', 'proofRequired', 'assignee']);
+  const allowedKeys = new Set(['goalId', 'slug', 'title', 'why', 'steps', 'dueTime', 'minutes', 'proofRequired', 'assignee', 'links']);
   const extra = Object.keys(raw).filter((k) => !allowedKeys.has(k));
   if (extra.length) return bad(`unknown-fields:${extra.join(',')}`);
   if (typeof raw.goalId !== 'string' || !ctx.goalIds.has(raw.goalId)) return bad('goalId-not-open');
@@ -228,13 +233,24 @@ export function validateTask(raw, ctx) {
   const due = meetableDue({ date: ctx.date, slot: ctx.slot, nowMs: ctx.nowMs, minutes: raw.minutes, dueTime: raw.dueTime });
   if (due.today && !prior && istDueMs(ctx.date, raw.dueTime) <= ctx.nowMs) return bad('due-in-past');
   const dueAt = !due.today && prior?.dueAt ? prior.dueAt : due.dueAt;
-  const claims = checkClaims([raw.title, raw.why, ...raw.steps].join('\n'), ctx.allowedClaims);
+  let links;
+  try {
+    links = linksForTask({ siteUrl: ctx.siteUrl, goalId: raw.goalId, slug: raw.slug, date: ctx.date, text: [raw.title, ...raw.steps].join('\n'), wanted: raw.links ?? [] });
+  } catch (e) {
+    if (e instanceof LinkError) return bad(`links:${e.message}`);
+    throw e;
+  }
+  // The names in a link are public too.
+  const names = links.length ? [raw.slug, ...links.map((l) => l.content)].map((s) => s.replace(/-/g, ' ')) : [];
+  const claims = checkClaims([raw.title, raw.why, ...raw.steps, ...names].join('\n'), ctx.allowedClaims);
   if (!claims.ok) return bad(`claim:${claims.hits.map((h) => `${h.kind}(${h.text})`).join(',')}`);
+  const tags = { siteUrl: ctx.siteUrl, channel: links[0]?.channel || 'other', goalId: raw.goalId, campaign: raw.slug, content: links[0]?.content || 'step', retag: true };
+  const steps = [...links.map(linkStep), ...raw.steps.map((s) => tagLinksInText(s.trim().replace(/^\d+[.)]\s*/, ''), tags))];
   return {
     ok: true,
     task: {
       externalId, goalId: raw.goalId, slug: raw.slug, title: raw.title.trim(), why: raw.why.trim(),
-      steps: raw.steps.map((s, i) => `${i + 1}. ${s.trim().replace(/^\d+[.)]\s*/, '')}`),
+      steps: steps.map((s, i) => `${i + 1}. ${s}`), links,
       dueTime: raw.dueTime, dueAt, minutes: raw.minutes, proofRequired: raw.proofRequired, assignee,
     },
   };
@@ -470,7 +486,7 @@ async function openMirrorItems(db, orgId) {
 
 // ── Think ─────────────────────────────────────────────────────────────────────────────────────
 
-export function buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees, adsStatus = null, escalateTo = null }) {
+export function buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees, adsStatus = null, escalateTo = null, goalReport = null }) {
   const goalLines = goals.map((g) => {
     const t = nextTarget(g, date);
     return `- ${g.goalId} ${g.title}: ${g.measure}. Now ${g.baseline?.text ?? g.baseline?.value ?? 'unknown'}${t ? `; next target ${t.text || t.value} by ${t.by}` : ''}.`;
@@ -488,6 +504,7 @@ export function buildThinkPrompt({ date, slot, goals, numbers, openItems, planne
     'Open goals:',
     ...goalLines,
     '',
+    ...(goalReport ? ['Owners and buyers this week against the frozen baseline (already worked out; "tagged" came from our links):', ...goalReport.lines.map((l) => `- ${l}`), ''] : []),
     `Today's numbers (from the platform, last 7 days): ${numbers ? JSON.stringify(numbers).slice(0, 4000) : 'not available this time'}`,
     `Budget this month (paise): cap ${ledger.monthCapPaise}, counted so far ${ledger.countedPaise}, left for ads today ${ledger.adsLeftTodayPaise}.`,
     ...(adsStatus?.paused && adsStatus.statusText ? [`Meta ads: ${adsStatus.statusText}.`] : []),
@@ -509,10 +526,12 @@ export function buildThinkPrompt({ date, slot, goals, numbers, openItems, planne
     '- "tasks" is only for work that is NOT on the board yet. Never return a task that repeats, rewords, splits or schedules part of an open item above, blocked or not: it is dropped. Leave open items alone.',
     ...(escalateTo?.uid ? [`- A blocked item is passed to ${escalateTo.name} by itself after 24 hours. Never add a task or a note to escalate, chase or unblock one.`] : []),
     '- If someone needs to know something new about an open item, add one short note to it in "updates" with its exact id. Not a reminder (those go out by themselves). Usually "updates" is empty.',
+    `- Never write a link to our site yourself. For every ad, post, poster or WhatsApp message a task puts out, add one entry to "links" and the system makes the tagged link and puts it in the steps. channel: ${Object.keys(LINK_CHANNELS).join(', ')}. page: a public path such as /post-property (owners) or /properties (buyers); leave it out for the goal's usual page. content: two or three words for that one piece, such as erode-bus-stand; every poster needs its own. At most ${MAX_TASK_LINKS}. A task that puts nothing out has no "links".`,
+    '- Do not write goal figures in "note"; the run report adds them itself.',
     '- Prefer fewer, sharper tasks. If nothing new is worth doing, return an empty list.',
     '',
     'Reply with ONE JSON object and nothing else:',
-    '{"tasks":[{"goalId":"G1","slug":"expired-owner-calls","title":"...","why":"...","steps":["...","..."],"dueTime":"17:30","minutes":120,"proofRequired":true,"assignee":"vignesh"}],"updates":[{"item":"<id of an open item>","text":"..."}],"note":"one line on why this plan"}',
+    '{"tasks":[{"goalId":"G1","slug":"expired-owner-calls","title":"...","why":"...","steps":["...","..."],"dueTime":"17:30","minutes":120,"proofRequired":true,"assignee":"vignesh","links":[{"channel":"poster","page":"/post-property","content":"erode-bus-stand"}]}],"updates":[{"item":"<id of an open item>","text":"..."}],"note":"one line on why this plan"}',
     'slug: lowercase words joined by hyphens, stable for the same piece of work.',
   ].join('\n');
 }
@@ -601,7 +620,7 @@ async function finishRun(runRef, record) {
     await runRef.set({
       orgId: record.orgId, opId: record.opId, slot: record.slot, date: record.date, mode: record.mode, status: 'failed', partial: true,
       claimedAtMs: record.claimedAtMs, finishedAtMs: record.finishedAtMs, errors: record.errors.map(text),
-      opsSent: ops(record.opsSent), opsRefused: ops(record.opsRefused),
+      opsSent: ops(record.opsSent), opsRefused: ops(record.opsRefused), goalReport: { ok: record.goalReport.ok, lines: record.goalReport.lines.map((l) => String(l).slice(0, 600)) },
     });
   } catch (e) {
     // Firestore itself is not taking writes; the next wake closes the record (closeStaleRuns).
@@ -638,6 +657,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
   const record = {
     orgId, opId, slot, date, mode: cfg.mode, claimedAtMs: nowMs, opsSent: [], opsRefused: [], wouldSend: [], dropped: [], blocked: [],
     errors: [], warnings: [], cursor: null, cost: { bosunKeyCostUsd: 0, byokCostUsd: 0, pricePaise: 0, debitedInr: 0 }, note: '',
+    goalReport: buildGoalReport({ error: 'the run stopped before reading it' }),
   };
   let chased = 0;
   let escalated = 0;
@@ -702,6 +722,18 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
         record.errors.push(`numbers: ${String(e?.message || e).slice(0, 120)}`);
       }
     }
+    let weekly = null;
+    let weeklyError = fetchNumbers ? '' : 'numbers are not connected';
+    if (fetchNumbers) {
+      try {
+        weekly = await fetchNumbers(WEEKLY_REQUEST);
+      } catch (e) {
+        weeklyError = String(e?.message || e).slice(0, 120);
+        record.errors.push(`goal report: ${weeklyError}`);
+      }
+    }
+    record.goalReport = buildGoalReport({ weekly, goals: await listGoals(db, orgId), seedGoals: GOAL_SEEDS[cfg.goalSeed] || [], date, error: weeklyError });
+    if (!weeklyError && !record.goalReport.ok) record.warnings.push(`goal report: ${record.goalReport.reason}`);
     const ledger = await ledgerPosition(db, { org, orgId, nowMs });
     record.ledger = ledger;
     // The ads watch's last pause, if any (for example "ads paused: yesterday's overspend left ...").
@@ -728,7 +760,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     } else if (marketingCapState(usedPaise, cfg.aiCeilingPaise).state === 'stopped') {
       record.note = 'monthly AI ceiling reached: no planning call this wake';
     } else {
-      const prompt = buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees: cfg.assignees, adsStatus, escalateTo: cfg.escalateTo });
+      const prompt = buildThinkPrompt({ date, slot, goals, numbers, openItems, planned, ledger, assignees: cfg.assignees, adsStatus, escalateTo: cfg.escalateTo, goalReport: record.goalReport });
       const think = deps.think || ((args) => thinkWithLanes({ ...args, lane: cfg.lane }));
       let out = { text: '', spend: M.newSpend() };
       try {
@@ -751,7 +783,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
     }
 
     // ── Validate and limit ──
-    const vctx = { orgId, goalIds: new Set(goals.map((g) => g.goalId)), assignees: cfg.assignees, date, slot, nowMs, allowedClaims: cfg.allowedClaims, planned };
+    const vctx = { orgId, goalIds: new Set(goals.map((g) => g.goalId)), assignees: cfg.assignees, date, slot, nowMs, allowedClaims: cfg.allowedClaims, planned, siteUrl: orgSiteUrl(org) };
     const valid = [];
     const drop = (reason, raw) => {
       record.dropped.push({ reason, title: String(raw?.title || raw?.text || '').slice(0, 120), goalId: typeof raw?.goalId === 'string' ? raw.goalId.slice(0, 100) : null });
@@ -888,7 +920,7 @@ export async function runForOrg(db, orgId, { slot, deps = {} } = {}) {
   const planned = (record.mode === 'live' ? record.opsSent : record.wouldSend).filter((o) => o.op === 'upsert_item').length - escalated;
   try {
     await M.addDecision(db, orgId, {
-      text: `Autopilot ${SLOTS[slot]} run, ${date} (${record.mode}${{ 'not-configured': ', not started', failed: ', failed' }[record.status] || ''}): ${planned} task(s) ${record.mode === 'live' ? 'sent' : 'would be sent'}, ${record.dropped.length} dropped, ${record.opsRefused.length} refused, ${chased} reminder(s), ${record.blocked.length} blocked over 24 h${escalated ? `, ${escalated} ${record.mode === 'live' ? '' : 'would be '}escalated to ${cfg.escalateTo.name}` : ''}. ${record.note}${['not-configured', 'failed'].includes(record.status) ? record.errors.join('; ') : ''}`.trim(),
+      text: `Autopilot ${SLOTS[slot]} run, ${date} (${record.mode}${{ 'not-configured': ', not started', failed: ', failed' }[record.status] || ''}): ${planned} task(s) ${record.mode === 'live' ? 'sent' : 'would be sent'}, ${record.dropped.length} dropped, ${record.opsRefused.length} refused, ${chased} reminder(s), ${record.blocked.length} blocked over 24 h${escalated ? `, ${escalated} ${record.mode === 'live' ? '' : 'would be '}escalated to ${cfg.escalateTo.name}` : ''}. ${record.goalReport.lines.join(' ')} ${record.note}${['not-configured', 'failed'].includes(record.status) ? record.errors.join('; ') : ''}`.trim(),
       by: 'Marketing autopilot', status: 'record',
     });
   } catch (e) {
